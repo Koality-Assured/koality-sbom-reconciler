@@ -72,8 +72,18 @@ def test_rejects_duplicate_json_keys() -> None:
 def test_rejects_deeply_nested_json() -> None:
     depth = 1500
     raw = ("[" * depth) + "0" + ("]" * depth)
-    with pytest.raises(JsonParseError):
+    with pytest.raises(JsonParseError, match="nesting depth exceeds"):
         parse_bom_text(raw)
+
+
+def test_brackets_inside_json_string_do_not_trigger_depth_guard() -> None:
+    brackets = "[" * 200
+    raw = (
+        '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,'
+        f'"components":[{{"type":"library","name":"safe","description":"{brackets}\\"quote"}}]}}'
+    )
+    bom = parse_bom_text(raw)
+    assert bom["components"][0]["name"] == "safe"
 
 
 def test_rejects_invalid_schema_and_bad_purl() -> None:
