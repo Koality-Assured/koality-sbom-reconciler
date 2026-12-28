@@ -28,7 +28,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip==26.2.1 setuptools==84.1.0
           pip install -e .
-          pip install pytest==9.1.1 ruff==0.17.0 pip-audit==2.10.1
+          pip install build==1.6.1 pytest==9.1.1 ruff==0.17.0 pip-audit==2.10.1
+
+      - name: Build Wheel & Verify Bundled Schemas
+        run: |
+          python -m build --wheel --outdir dist
+          python -c "import zipfile, glob; z = zipfile.ZipFile(glob.glob('dist/*.whl')[0]); names = set(z.namelist()); assert 'sbom_reconciler/schemas/cyclonedx-1.6-subset.schema.json' in names; assert 'sbom_reconciler/schemas/findings-envelope-v0.schema.json' in names; assert not any(n.startswith('assets/') for n in names)"
 
       - name: Run Ruff Format Check
         run: ruff format --check

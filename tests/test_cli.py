@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -100,3 +101,43 @@ def test_missing_file_returns_exit_2(tmp_path: Path, capsys) -> None:
     code = main(["sbom", "read", str(tmp_path / "missing.cdx.json")])
     assert code == 2
     assert capsys.readouterr().err
+
+
+def test_sbom_write_stdin_utf8_under_pythonutf8_zero(tmp_path: Path) -> None:
+    utf8_bom = (
+        '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,'
+        '"components":[{"type":"library","name":"café-日本語","version":"1.0.0"}]}\n'
+    ).encode("utf-8")
+    bom_file = tmp_path / "utf8.cdx.json"
+    bom_file.write_bytes(utf8_bom)
+
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "0"
+    env.pop("PYTHONIOENCODING", None)
+
+    proc_file = subprocess.run(
+        [sys.executable, "-m", "sbom_reconciler.cli", "sbom", "write", str(bom_file)],
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    proc_stdin = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "sbom_reconciler.cli",
+            "sbom",
+            "write",
+            "-",
+            "--out",
+            "-",
+        ],
+        input=utf8_bom,
+        capture_output=True,
+        env=env,
+        check=False,
+    )
+    assert proc_file.returncode == 0
+    assert proc_stdin.returncode == 0
+    assert proc_stdin.stdout == proc_file.stdout
+    assert "café-日本語".encode("utf-8") in proc_stdin.stdout

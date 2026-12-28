@@ -158,9 +158,9 @@ def _normalize_dependencies(deps: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for dep in deps:
         entry = copy.deepcopy(dep)
         if "dependsOn" in entry and isinstance(entry["dependsOn"], list):
-            entry["dependsOn"] = sorted(entry["dependsOn"])
+            entry["dependsOn"] = sorted(set(entry["dependsOn"]))
         if "provides" in entry and isinstance(entry["provides"], list):
-            entry["provides"] = sorted(entry["provides"])
+            entry["provides"] = sorted(set(entry["provides"]))
         normalized.append(entry)
     return sorted(normalized, key=lambda d: (d.get("ref", ""), canonical_json(d)))
 

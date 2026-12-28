@@ -8,6 +8,7 @@ from urllib.parse import quote, unquote
 
 _TYPE_RE = re.compile(r"^[a-z][a-z0-9.+-]*$")
 _QUALIFIER_KEY_RE = re.compile(r"^[a-z_][a-z0-9._-]*$")
+_PYPI_NAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$")
 _PEP503_SEP_RE = re.compile(r"[-_.]+")
 _HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 
@@ -173,19 +174,39 @@ def _normalize_ecosystem_name(
     namespace_segments: list[str],
     name: str,
 ) -> tuple[str | None, str]:
-    """Apply ecosystem-specific case and separator normalization rules."""
+    """Apply ecosystem-specific case, namespace, and separator normalization rules.
+
+    Note: for ``npm``, an unencoded leading ``@scope`` with an explicit ``@version``
+    (e.g. ``pkg:npm/@Scope/Pkg@1.0.0``) is normalized to canonical ``%40scope`` form;
+    bare ``@``/``%40`` scopes and multi-segment npm namespaces are rejected.
+    """
     if pkg_type == "npm":
-        norm_ns = [seg.lower() for seg in namespace_segments]
+        if len(namespace_segments) > 1:
+            raise PurlError("npm purls allow at most one scope namespace segment")
+        norm_ns: list[str] = []
+        if namespace_segments:
+            scope = namespace_segments[0].lower()
+            if not scope.startswith("@") or len(scope) < 2:
+                raise PurlError(
+                    f"Invalid npm scope namespace {namespace_segments[0]!r}; expected '@<scope>'"
+                )
+            norm_ns = [scope]
         norm_name = name.lower()
     elif pkg_type == "pypi":
         if namespace_segments:
             raise PurlError("PyPI purls must not specify a namespace")
+        if not _PYPI_NAME_RE.fullmatch(name):
+            raise PurlError(f"Invalid PyPI package name per PEP 503: {name!r}")
         norm_ns = []
         norm_name = _PEP503_SEP_RE.sub("-", name).lower()
-        if not norm_name:
-            raise PurlError("PyPI package name cannot be empty")
-    elif pkg_type in ("golang", "maven"):
-        # Go module paths and Maven groupId/artifactId preserve casing.
+    elif pkg_type == "maven":
+        if not namespace_segments:
+            raise PurlError("Maven purls require a groupId namespace")
+        # Maven groupId/artifactId preserve casing.
+        norm_ns = namespace_segments
+        norm_name = name
+    elif pkg_type == "golang":
+        # Go module paths preserve casing (see purl-spec#308).
         norm_ns = namespace_segments
         norm_name = name
     else:

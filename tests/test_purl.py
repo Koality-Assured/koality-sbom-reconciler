@@ -58,6 +58,8 @@ from sbom_reconciler.purl import PurlError, canonicalize_purl, parse_purl
         ),
         # Trailing/leading slashes in subpath stripped
         ("pkg:generic/tool@1.0#/bin/tool/", "pkg:generic/tool@1.0#bin/tool"),
+        # Single alphanumeric PyPI name is valid per PEP 503
+        ("pkg:pypi/A@1.0.0", "pkg:pypi/a@1.0.0"),
     ],
 )
 def test_canonicalize_valid_purls(raw: str, expected: str) -> None:
@@ -90,6 +92,15 @@ def test_parse_purl_fields() -> None:
         "pkg:npm/",
         "pkg:1badtype/name@1.0",
         "pkg:pypi/ns/django@5.0",
+        "pkg:pypi/___@1.0.0",
+        "pkg:pypi/..@1.0.0",
+        "pkg:pypi/-foo@1.0.0",
+        "pkg:pypi/foo-@1.0.0",
+        "pkg:maven/log4j-core@2.14.1",
+        "pkg:npm/%40/pkg@1.0.0",
+        "pkg:npm/@/pkg@1.0.0",
+        "pkg:npm/scope/pkg@1.0.0",
+        "pkg:npm/%40org/sub/pkg@1.0.0",
         "pkg:npm/lodash@",
         "pkg:npm/@scope/pkg",
         "pkg:npm/foo//bar@1.0",

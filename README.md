@@ -30,7 +30,7 @@ This repository implements **Slice 0** of `koality-sbom-reconciler`:
   - Sorted lowercase qualifier keys with empty values dropped and duplicate keys rejected.
   - Subpath normalization rejecting empty segments and `..` traversal.
 - **CycloneDX 1.6 JSON reader/writer**:
-  - Strict RFC 8259 parsing rejecting `NaN`, `Infinity`, `-Infinity`, duplicate object keys, and excessive nesting (`RecursionError`).
+  - Strict RFC 8259 parsing rejecting `NaN`, `Infinity`, `-Infinity`, numeric overflow (`1e999` → `Infinity`), lone UTF-16 surrogates, duplicate object keys, and nesting deeper than `MAX_JSON_DEPTH = 128` (plus `RecursionError` defense in depth).
   - Schema validation against [`schemas/cyclonedx-1.6-subset.schema.json`](schemas/cyclonedx-1.6-subset.schema.json) (Draft 2020-12) plus recursive `purl` validation.
   - Deterministic content-derived `serialNumber` (`urn:uuid:<uuid5>`) with no wall-clock timestamps.
   - Canonical component, dependency, hash, property, and tag ordering; sorted JSON keys, 2-space indent, LF line endings, trailing newline.

@@ -121,3 +121,55 @@ def test_vendored_findings_envelope_schema_loads() -> None:
     schema = load_envelope_v0_schema()
     assert schema["properties"]["envelope_version"]["const"] == "0"
     assert "^ext_[a-z0-9]+_[a-z0-9_]+$" in schema["patternProperties"]
+
+
+@pytest.mark.parametrize("overflow_token", ["1e999", "-1e999"])
+def test_rejects_numeric_overflow_float(overflow_token: str) -> None:
+    raw = f'{{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"extra":{overflow_token}}}'
+    with pytest.raises(JsonParseError, match="Non-finite JSON number"):
+        parse_bom_text(raw)
+
+
+@pytest.mark.parametrize(
+    "bad_raw",
+    [
+        '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"library","name":"\ud800"}]}',
+        '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"library","name":"\\uD800"}]}',
+        '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[{"type":"library","name":"\\uDC00"}]}',
+    ],
+)
+def test_rejects_lone_utf16_surrogates(bad_raw: str) -> None:
+    with pytest.raises(JsonParseError, match="surrogate"):
+        parse_bom_text(bad_raw)
+
+
+def test_accepts_valid_utf16_surrogate_pair() -> None:
+    raw = (
+        '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,'
+        '"components":[{"type":"library","name":"emoji-\\uD83D\\uDE00"}]}'
+    )
+    bom = parse_bom_text(raw)
+    assert bom["components"][0]["name"] == "emoji-\U0001f600"
+
+
+def test_dependencies_deduplicated_and_sorted() -> None:
+    bom = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "version": 1,
+        "dependencies": [
+            {
+                "ref": "app-root",
+                "dependsOn": ["pkg-b", "pkg-a", "pkg-b", "pkg-a"],
+                "provides": ["cap-2", "cap-1", "cap-2"],
+            }
+        ],
+    }
+    norm = normalize_bom(bom)
+    assert norm["dependencies"] == [
+        {
+            "ref": "app-root",
+            "dependsOn": ["pkg-a", "pkg-b"],
+            "provides": ["cap-1", "cap-2"],
+        }
+    ]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 
@@ -11,6 +12,37 @@ class JsonParseError(ValueError):
 
 
 MAX_JSON_DEPTH = 128
+
+
+def _has_lone_surrogate(text: str) -> bool:
+    """Return True if ``text`` contains any UTF-16 lone surrogate code point."""
+    return any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _reject_lone_surrogates(value: Any) -> None:
+    """Iteratively reject lone UTF-16 surrogates in parsed JSON keys and strings."""
+    stack = [value]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, str):
+            if _has_lone_surrogate(current):
+                raise JsonParseError(
+                    "Invalid JSON input: lone UTF-16 surrogate not allowed"
+                )
+        elif isinstance(current, dict):
+            for key, item in current.items():
+                stack.append(key)
+                stack.append(item)
+        elif isinstance(current, list):
+            stack.extend(current)
+
+
+def _parse_finite_float(raw: str) -> float:
+    """Parse a JSON float while rejecting numeric overflow to +/-Infinity."""
+    value = float(raw)
+    if not math.isfinite(value):
+        raise JsonParseError(f"Non-finite JSON number not allowed: {raw!r}")
+    return value
 
 
 def _reject_excessive_depth(text: str, max_depth: int = MAX_JSON_DEPTH) -> None:
@@ -67,17 +99,22 @@ def strict_json_loads(text: str, *, max_depth: int = MAX_JSON_DEPTH) -> Any:
     """
     if not isinstance(text, str):
         raise JsonParseError("Invalid JSON input: expected string")
+    if _has_lone_surrogate(text):
+        raise JsonParseError("Invalid JSON input: lone UTF-16 surrogate not allowed")
     _reject_excessive_depth(text, max_depth=max_depth)
     try:
-        return json.loads(
+        parsed = json.loads(
             text,
             parse_constant=_reject_json_constant,
+            parse_float=_parse_finite_float,
             object_pairs_hook=_reject_duplicate_keys,
         )
     except JsonParseError:
         raise
     except (json.JSONDecodeError, RecursionError, TypeError) as exc:
         raise JsonParseError(f"Invalid JSON input: {exc}") from exc
+    _reject_lone_surrogates(parsed)
+    return parsed
 
 
 def canonical_json(obj: Any) -> str:

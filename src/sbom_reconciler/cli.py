@@ -23,6 +23,8 @@ EXIT_ERROR = 2
 def _read_input_text(path_arg: str) -> str:
     """Read UTF-8 text from a file path or stdin when path_arg is '-'."""
     if path_arg == "-":
+        if hasattr(sys.stdin, "buffer"):
+            return sys.stdin.buffer.read().decode("utf-8")
         return sys.stdin.read()
     return Path(path_arg).read_text(encoding="utf-8")
 
