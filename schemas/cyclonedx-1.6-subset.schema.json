@@ -1,0 +1,391 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://koality-assured.github.io/koality-sbom-reconciler/schemas/cyclonedx-1.6-subset.schema.json",
+  "title": "CycloneDX 1.6 BOM (Strict Subset)",
+  "description": "Minimal strict JSON Schema Draft 2020-12 subset for validating CycloneDX 1.6 (ECMA-424) SBOM documents processed by koality-sbom-reconciler.",
+  "type": "object",
+  "required": [
+    "bomFormat",
+    "specVersion",
+    "version"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1
+    },
+    "bomFormat": {
+      "const": "CycloneDX"
+    },
+    "specVersion": {
+      "const": "1.6"
+    },
+    "serialNumber": {
+      "type": "string",
+      "pattern": "^urn:uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "metadata": {
+      "$ref": "#/$defs/metadata"
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/component"
+      }
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "externalReferences": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/dependency"
+      }
+    },
+    "compositions": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "vulnerabilities": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "annotations": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "formulation": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "declarations": {
+      "type": "object"
+    },
+    "definitions": {
+      "type": "object"
+    },
+    "properties": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/property"
+      }
+    },
+    "signature": {
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "property": {
+      "type": "object",
+      "required": [
+        "name",
+        "value"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "hash": {
+      "type": "object",
+      "required": [
+        "alg",
+        "content"
+      ],
+      "properties": {
+        "alg": {
+          "type": "string",
+          "enum": [
+            "MD5",
+            "SHA-1",
+            "SHA-256",
+            "SHA-384",
+            "SHA-512",
+            "SHA3-256",
+            "SHA3-384",
+            "SHA3-512",
+            "BLAKE2b-256",
+            "BLAKE2b-384",
+            "BLAKE2b-512",
+            "BLAKE3"
+          ]
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "timestamp": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lifecycles": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "tools": {
+          "oneOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            {
+              "type": "object"
+            }
+          ]
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "component": {
+          "$ref": "#/$defs/component"
+        },
+        "manufacturer": {
+          "type": "object"
+        },
+        "manufacture": {
+          "type": "object"
+        },
+        "supplier": {
+          "type": "object"
+        },
+        "licenses": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/property"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "component": {
+      "type": "object",
+      "required": [
+        "type",
+        "name"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "application",
+            "framework",
+            "library",
+            "container",
+            "platform",
+            "operating-system",
+            "device",
+            "device-driver",
+            "firmware",
+            "file",
+            "machine-learning-model",
+            "data",
+            "cryptographic-asset"
+          ]
+        },
+        "mime-type": {
+          "type": "string"
+        },
+        "bom-ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "supplier": {
+          "type": "object"
+        },
+        "manufacturer": {
+          "type": "object"
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "publisher": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "required",
+            "optional",
+            "excluded"
+          ]
+        },
+        "hashes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hash"
+          }
+        },
+        "licenses": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "copyright": {
+          "type": "string"
+        },
+        "cpe": {
+          "type": "string"
+        },
+        "purl": {
+          "type": "string",
+          "minLength": 1
+        },
+        "omniborId": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "swhid": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "swid": {
+          "type": "object"
+        },
+        "modified": {
+          "type": "boolean"
+        },
+        "pedigree": {
+          "type": "object"
+        },
+        "externalReferences": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "properties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/property"
+          }
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/component"
+          }
+        },
+        "evidence": {
+          "type": "object"
+        },
+        "releaseNotes": {
+          "type": "object"
+        },
+        "modelCard": {
+          "type": "object"
+        },
+        "data": {
+          "type": "object"
+        },
+        "cryptoProperties": {
+          "type": "object"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "signature": {
+          "type": "object"
+        }
+      },
+      "additionalProperties": false
+    },
+    "dependency": {
+      "type": "object",
+      "required": [
+        "ref"
+      ],
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1
+        },
+        "dependsOn": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "provides": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

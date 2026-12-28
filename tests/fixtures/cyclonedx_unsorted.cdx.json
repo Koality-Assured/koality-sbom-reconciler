@@ -1,0 +1,79 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "bom-ref": "pypi-django",
+      "name": "Django_REST.Framework",
+      "purl": "pkg:PYPI/Django_REST.Framework@3.15.2?Z=keep&empty=&A=first",
+      "type": "library",
+      "version": "3.15.2"
+    },
+    {
+      "bom-ref": "npm-angular",
+      "group": "@Angular",
+      "name": "Core",
+      "purl": "pkg:NPM/%40Angular/Core@17.3.0",
+      "type": "library",
+      "version": "17.3.0"
+    },
+    {
+      "bom-ref": "maven-batik",
+      "group": "org.apache.XMLGraphics",
+      "name": "Batik-Anim",
+      "properties": [
+        {
+          "name": "z-prop",
+          "value": "last"
+        },
+        {
+          "name": "a-prop",
+          "value": "first"
+        }
+      ],
+      "purl": "pkg:maven/org.apache.XMLGraphics/Batik-Anim@1.9.1?repository_url=https://repo.spring.io/release&packaging=sources",
+      "type": "library",
+      "version": "1.9.1"
+    },
+    {
+      "bom-ref": "go-azure",
+      "group": "github.com/Azure",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "alg": "SHA-1",
+          "content": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "name": "azure-sdk-for-go",
+      "purl": "pkg:golang/github.com/Azure/azure-sdk-for-go@v1.11.1#sdk/./azcore",
+      "type": "library",
+      "version": "v1.11.1"
+    }
+  ],
+  "dependencies": [
+    {
+      "dependsOn": [
+        "pypi-django",
+        "npm-angular"
+      ],
+      "ref": "app-root"
+    },
+    {
+      "dependsOn": [],
+      "ref": "go-azure"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "bom-ref": "app-root",
+      "name": "synthetic-app",
+      "type": "application",
+      "version": "1.0.0"
+    }
+  },
+  "specVersion": "1.6",
+  "version": 1
+}
