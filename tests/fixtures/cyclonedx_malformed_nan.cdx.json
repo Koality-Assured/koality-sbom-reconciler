@@ -1,0 +1,13 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "version": 1,
+  "components": [
+    {
+      "type": "library",
+      "name": "bad-number",
+      "version": "1.0.0",
+      "modified": NaN
+    }
+  ]
+}

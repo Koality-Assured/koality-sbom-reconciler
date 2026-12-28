@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="100%" height="100%">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#080C14" />
+      <stop offset="40%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#080C14" />
+    </linearGradient>
+    <linearGradient id="accent-cyan" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#0F172A" />
+    </linearGradient>
+    <linearGradient id="core-glow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="50%" stop-color="#0F172A" />
+      <stop offset="100%" stop-color="#14B8A6" />
+    </linearGradient>
+    <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="6" result="blur" />
+      <feComposite in="SourceGraphic" in2="blur" operator="over" />
+    </filter>
+  </defs>
+
+  <!-- Background Backdrop -->
+  <rect width="1280" height="400" fill="url(#bg)" />
+
+  <!-- Tech Matrix Blueprint Grid -->
+  <g opacity="0.12" stroke="#10B981" stroke-width="1">
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" />
+    </pattern>
+    <rect width="1280" height="400" fill="url(#grid)" />
+  </g>
+
+  <!-- High-Tech Data Stream Vectors -->
+  <g opacity="0.25">
+    <path d="M -50 100 Q 300 60 640 180 T 1330 220" fill="none" stroke="#10B981" stroke-width="2" />
+    <path d="M -50 280 Q 400 340 780 240 T 1330 140" fill="none" stroke="#0F172A" stroke-width="2" />
+  </g>
+
+  <!-- Left: Hero Graphic Emblematics -->
+  <g transform="translate(180, 200)">
+    <!-- Concentric Orbit Rings -->
+    <circle cx="0" cy="0" r="140" fill="none" stroke="#334155" stroke-width="1.5" stroke-dasharray="6 8" opacity="0.4" />
+    <circle cx="0" cy="0" r="110" fill="none" stroke="#10B981" stroke-width="2" stroke-dasharray="30 15 60 15" opacity="0.7" />
+    <circle cx="0" cy="0" r="80" fill="none" stroke="#0F172A" stroke-width="2" opacity="0.6" />
+    
+    <!-- Outer Spoke Nodes -->
+    <circle cx="0" cy="-140" r="10" fill="#0B0F19" stroke="#10B981" stroke-width="3" />
+    <circle cx="140" cy="0" r="10" fill="#0B0F19" stroke="#0F172A" stroke-width="3" />
+    <circle cx="0" cy="140" r="10" fill="#0B0F19" stroke="#14B8A6" stroke-width="3" />
+    <circle cx="-140" cy="0" r="10" fill="#0B0F19" stroke="#10B981" stroke-width="3" />
+
+    <!-- Central Iconography Transformed -->
+    <g transform="translate(-256, -256)">
+
+    <!-- Warehouse Rack & Barcode Motif -->
+    <rect x="160" y="160" width="192" height="170" rx="10" fill="none" stroke="#10B981" stroke-width="4" />
+    <line x1="160" y1="216" x2="352" y2="216" stroke="#0F172A" stroke-width="3" />
+    <line x1="160" y1="272" x2="352" y2="272" stroke="#0F172A" stroke-width="3" />
+    <!-- Stored Packages -->
+    <rect x="180" y="174" width="34" height="34" rx="4" fill="#10B981" opacity="0.8" />
+    <rect x="230" y="174" width="50" height="34" rx="4" fill="#14B8A6" opacity="0.8" />
+    <rect x="180" y="230" width="60" height="34" rx="4" fill="#0F172A" opacity="0.8" />
+    <rect x="260" y="230" width="40" height="34" rx="4" fill="#10B981" opacity="0.8" />
+    <!-- Barcode Strip -->
+    <g transform="translate(180, 290)" fill="#14B8A6">
+      <rect x="0" y="0" width="4" height="24" /><rect x="8" y="0" width="8" height="24" />
+      <rect x="20" y="0" width="4" height="24" /><rect x="28" y="0" width="12" height="24" />
+      <rect x="46" y="0" width="6" height="24" /><rect x="58" y="0" width="10" height="24" />
+      <rect x="74" y="0" width="4" height="24" /><rect x="84" y="0" width="8" height="24" />
+      <rect x="98" y="0" width="14" height="24" /><rect x="118" y="0" width="6" height="24" />
+      <rect x="130" y="0" width="8" height="24" /><rect x="144" y="0" width="4" height="24" />
+    </g>
+        
+    </g>
+  </g>
+
+  <!-- Right: Typography & Capability Badges -->
+  <g transform="translate(420, 100)">
+    <!-- Overline Category Capsule -->
+    <rect x="0" y="0" width="366" height="26" rx="13" fill="#1E293B" stroke="#334155" stroke-width="1" />
+    <circle cx="14" cy="13" r="5" fill="#10B981" filter="url(#glow)" />
+    <text x="28" y="17" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" letter-spacing="1.5">KOALITY-ASSURED • SUPPLY-CHAIN SECURITY</text>
+
+    <!-- Project Title -->
+    <text x="0" y="72" fill="#FFFFFF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="44" font-weight="900" letter-spacing="1">KOALITY SBOM RECONCILER</text>
+
+    <!-- Subtitle -->
+    <text x="0" y="110" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="17" font-weight="400">Reproducible CycloneDX SBOM and pinned OSV vulnerability reconciliation.</text>
+
+    <!-- Capability Chips -->
+    <g transform="translate(0, 150)">
+      <!-- Chip 1: purl v1.1.1 -->
+      <g transform="translate(0, 0)">
+        <rect x="0" y="0" width="138" height="38" rx="8" fill="#111827" stroke="#10B981" stroke-width="1.5" />
+        <circle cx="18" cy="19" r="4" fill="#10B981" />
+        <text x="32" y="24" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600">purl v1.1.1</text>
+      </g>
+      <!-- Chip 2: CycloneDX 1.6 -->
+      <g transform="translate(154, 0)">
+        <rect x="0" y="0" width="160" height="38" rx="8" fill="#111827" stroke="#14B8A6" stroke-width="1.5" />
+        <circle cx="18" cy="19" r="4" fill="#14B8A6" />
+        <text x="32" y="24" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600">CycloneDX 1.6</text>
+      </g>
+      <!-- Chip 3: Pinned OSV -->
+      <g transform="translate(330, 0)">
+        <rect x="0" y="0" width="140" height="38" rx="8" fill="#111827" stroke="#38BDF8" stroke-width="1.5" />
+        <circle cx="18" cy="19" r="4" fill="#38BDF8" />
+        <text x="32" y="24" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600">Pinned OSV</text>
+      </g>
+      <!-- Chip 4: Offline Deterministic -->
+      <g transform="translate(486, 0)">
+        <rect x="0" y="0" width="205" height="38" rx="8" fill="#111827" stroke="#818CF8" stroke-width="1.5" />
+        <circle cx="18" cy="19" r="4" fill="#818CF8" />
+        <text x="32" y="24" fill="#E2E8F0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600">Offline Deterministic</text>
+      </g>
+    </g>
+  </g>
+</svg>
