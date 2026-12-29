@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -15,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from sbom_reconciler import snapshot as snapshot_mod
 from sbom_reconciler.cli import main
 from sbom_reconciler.json_io import serialize_json
 from sbom_reconciler.snapshot import (
@@ -566,3 +569,227 @@ def test_verify_rejects_invalid_manifest_schema_and_path_escape(
     # Missing manifest.json
     manifest_path.unlink()
     assert main(["snapshot", "verify", "--dir", str(snap)]) == 2
+
+
+@pytest.mark.parametrize(
+    "exc_factory",
+    [
+        lambda: http.client.BadStatusLine("CORRUPT"),
+        lambda: http.client.IncompleteRead(b"partial", 1024),
+    ],
+    ids=["bad-status-line", "incomplete-read"],
+)
+def test_live_fetch_handles_http_exceptions_cleanly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    exc_factory: Any,
+) -> None:
+    """MAJOR-1: BadStatusLine and IncompleteRead return exit 2 with no leaked fds or tmp files."""
+    opened_fds: list[int] = []
+    closed_fds: list[int] = []
+    real_mkstemp = snapshot_mod.tempfile.mkstemp
+    real_fdopen = os.fdopen
+    real_close = os.close
+
+    def _track_mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
+        fd, name = real_mkstemp(*args, **kwargs)
+        opened_fds.append(fd)
+        return fd, name
+
+    def _track_fdopen(fd: int, *args: Any, **kwargs: Any) -> Any:
+        closed_fds.append(fd)
+        return real_fdopen(fd, *args, **kwargs)
+
+    def _track_close(fd: int) -> None:
+        closed_fds.append(fd)
+        real_close(fd)
+
+    class _FailingOpener:
+        def open(self, req: urllib.request.Request, timeout: int = 60) -> Any:
+            raise exc_factory()
+
+    monkeypatch.setattr(snapshot_mod.tempfile, "mkstemp", _track_mkstemp)
+    monkeypatch.setattr(snapshot_mod.os, "fdopen", _track_fdopen)
+    monkeypatch.setattr(snapshot_mod.os, "close", _track_close)
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *args, **kwargs: _FailingOpener()
+    )
+
+    out = tmp_path / "http_fail"
+    code = main(
+        [
+            "snapshot",
+            "fetch",
+            "--ecosystems",
+            "npm",
+            "--allow-network",
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 2
+    assert "Failed to download OSV snapshot" in capsys.readouterr().err
+    assert list(out.iterdir()) == []
+    assert set(opened_fds).issubset(set(closed_fds))
+
+
+def test_live_fetch_incomplete_read_during_stream_leaves_no_partial_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """MAJOR-1 + MINOR-2: IncompleteRead mid-stream on 2nd ecosystem leaves out_dir empty."""
+    go_bytes = (FIXTURE_SNAPSHOT / "go.zip").read_bytes()
+
+    class _OkResp(io.BytesIO):
+        def __init__(self, payload: bytes, url: str) -> None:
+            super().__init__(payload)
+            self._url = url
+
+        def geturl(self) -> str:
+            return self._url
+
+        def __enter__(self) -> _OkResp:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            self.close()
+
+    class _TruncatedResp:
+        def __init__(self, url: str) -> None:
+            self._url = url
+            self._sent = False
+
+        def geturl(self) -> str:
+            return self._url
+
+        def read(self, size: int = -1) -> bytes:
+            if not self._sent:
+                self._sent = True
+                return b"PK\x03\x04partial"
+            raise http.client.IncompleteRead(b"partial", 500)
+
+        def __enter__(self) -> _TruncatedResp:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            pass
+
+    class _MixedOpener:
+        def open(self, req: urllib.request.Request, timeout: int = 60) -> Any:
+            if "/Go/" in req.full_url:
+                return _OkResp(go_bytes, req.full_url)
+            return _TruncatedResp(req.full_url)
+
+    monkeypatch.setattr(
+        urllib.request, "build_opener", lambda *args, **kwargs: _MixedOpener()
+    )
+
+    out = tmp_path / "staged_fail"
+    code = main(
+        [
+            "snapshot",
+            "fetch",
+            "--ecosystems",
+            "go,npm",
+            "--allow-network",
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 2
+    assert "Failed to download OSV snapshot" in capsys.readouterr().err
+    assert list(out.iterdir()) == []
+
+
+def test_offline_fetch_failure_leaves_no_partial_zips(tmp_path: Path) -> None:
+    """MINOR-2: Missing 2nd ecosystem in --source-dir leaves out_dir completely clean."""
+    partial_src = tmp_path / "partial_src"
+    partial_src.mkdir()
+    shutil.copy2(FIXTURE_SNAPSHOT / "go.zip", partial_src / "go.zip")
+
+    out = tmp_path / "out"
+    code = main(
+        [
+            "snapshot",
+            "fetch",
+            "--ecosystems",
+            "go,npm",
+            "--source-dir",
+            str(partial_src),
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 2
+    assert list(out.iterdir()) == []
+
+
+def test_fetch_inspects_each_archive_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MINOR-3: fetch_snapshot reuses record_count instead of double-inspecting zips."""
+    real_inspect = snapshot_mod.inspect_osv_zip
+    call_count = 0
+
+    def _counting_inspect(*args: Any, **kwargs: Any) -> int:
+        nonlocal call_count
+        call_count += 1
+        return real_inspect(*args, **kwargs)
+
+    monkeypatch.setattr(snapshot_mod, "inspect_osv_zip", _counting_inspect)
+
+    out = tmp_path / "single_pass"
+    code = main(
+        [
+            "snapshot",
+            "fetch",
+            "--ecosystems",
+            "go,npm,pypi",
+            "--source-dir",
+            str(FIXTURE_SNAPSHOT),
+            "--out",
+            str(out),
+            "--snapshot-date",
+            "2026-12-28",
+        ]
+    )
+    assert code == 0
+    assert call_count == 3
+    assert (out / MANIFEST_FILENAME).read_bytes() == (
+        FIXTURE_SNAPSHOT / MANIFEST_FILENAME
+    ).read_bytes()
+
+
+def test_inspect_zip_dir_mode_consistency_and_unicode_casefold(tmp_path: Path) -> None:
+    """Quick minor: enforce S_IFDIR consistency and casefold duplicate detection."""
+    # File member stamped with S_IFDIR mode
+    bad_file_mode = tmp_path / "file_as_dir.zip"
+    _write_zip(
+        bad_file_mode,
+        [("OSV-1.json", _sample_osv_record("OSV-1"), 0o040755 << 16)],
+    )
+    with pytest.raises(SnapshotIntegrityError, match="Inconsistent directory mode"):
+        inspect_osv_zip(bad_file_mode)
+
+    # Directory member stamped with S_IFREG mode
+    bad_dir_mode = tmp_path / "dir_as_file.zip"
+    _write_zip(
+        bad_dir_mode,
+        [("sub/", b"", 0o100644 << 16)],
+    )
+    with pytest.raises(SnapshotIntegrityError, match="Inconsistent directory mode"):
+        inspect_osv_zip(bad_dir_mode)
+
+    # Unicode casefold collision (ß <-> SS)
+    casefold_dup = tmp_path / "casefold_dup.zip"
+    _write_zip(
+        casefold_dup,
+        [
+            ("straße.json", _sample_osv_record("OSV-1"), 0o100644 << 16),
+            ("STRASSE.json", _sample_osv_record("OSV-2"), 0o100644 << 16),
+        ],
+    )
+    with pytest.raises(SnapshotIntegrityError, match="Duplicate"):
+        inspect_osv_zip(casefold_dup)

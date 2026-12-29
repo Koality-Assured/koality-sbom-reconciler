@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import http.client
 import os
 import re
 import stat
@@ -247,6 +248,10 @@ def inspect_osv_zip(
                 raise SnapshotIntegrityError(
                     f"Special file zip member not allowed: {info.filename!r}"
                 )
+            if file_type != 0 and is_dir != (file_type == stat.S_IFDIR):
+                raise SnapshotIntegrityError(
+                    f"Inconsistent directory mode for zip member: {info.filename!r}"
+                )
 
             if is_dir:
                 if info.file_size != 0:
@@ -260,7 +265,7 @@ def inspect_osv_zip(
                     f"Unexpected non-JSON zip member: {info.filename!r}"
                 )
 
-            folded = info.filename.lower()
+            folded = info.filename.casefold()
             if folded in seen_members:
                 raise SnapshotIntegrityError(
                     f"Duplicate zip member detected: {info.filename!r}"
@@ -380,8 +385,8 @@ def _download_ecosystem_zip(
     *,
     max_bytes: int = MAX_DOWNLOAD_BYTES,
     timeout: int = DEFAULT_NETWORK_TIMEOUT_SECONDS,
-) -> None:
-    """Fetch a single ecosystem OSV zip over allowlisted HTTPS and validate it."""
+) -> int:
+    """Fetch a single ecosystem OSV zip over allowlisted HTTPS, validate it, and return record count."""
     url = _build_osv_download_url(slug)
     opener = urllib.request.build_opener(_NoRedirectHandler())
     request = urllib.request.Request(
@@ -394,41 +399,50 @@ def _download_ecosystem_zip(
         prefix=f".{dest_path.name}.", suffix=".tmp", dir=dest_path.parent
     )
     tmp_path = Path(tmp_name)
+    moved = False
     try:
-        with opener.open(request, timeout=timeout) as resp:
-            final_parsed = urllib.parse.urlparse(resp.geturl())
-            if (
-                final_parsed.scheme != ALLOWED_OSV_SCHEME
-                or final_parsed.hostname != ALLOWED_OSV_HOST
-            ):
-                raise SnapshotError(f"Unexpected response URL host: {resp.geturl()!r}")
-            total = 0
-            with os.fdopen(fd, "wb") as fh:
-                fd = -1
-                while True:
-                    chunk = resp.read(_READ_CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise SnapshotError(
-                            f"Downloaded archive for {slug!r} exceeds {max_bytes} bytes"
-                        )
-                    fh.write(chunk)
-        inspect_osv_zip(tmp_path)
+        try:
+            with opener.open(request, timeout=timeout) as resp:
+                final_parsed = urllib.parse.urlparse(resp.geturl())
+                if (
+                    final_parsed.scheme != ALLOWED_OSV_SCHEME
+                    or final_parsed.hostname != ALLOWED_OSV_HOST
+                ):
+                    raise SnapshotError(
+                        f"Unexpected response URL host: {resp.geturl()!r}"
+                    )
+                total = 0
+                with os.fdopen(fd, "wb") as fh:
+                    fd = -1
+                    while True:
+                        chunk = resp.read(_READ_CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > max_bytes:
+                            raise SnapshotError(
+                                f"Downloaded archive for {slug!r} exceeds {max_bytes} bytes"
+                            )
+                        fh.write(chunk)
+        except (
+            urllib.error.URLError,
+            http.client.HTTPException,
+            TimeoutError,
+            OSError,
+        ) as exc:
+            raise SnapshotError(
+                f"Failed to download OSV snapshot for {slug!r}: {exc}"
+            ) from exc
+
+        record_count = inspect_osv_zip(tmp_path)
         tmp_path.replace(dest_path)
-    except (SnapshotError, SnapshotIntegrityError):
+        moved = True
+        return record_count
+    finally:
         if fd >= 0:
             os.close(fd)
-        tmp_path.unlink(missing_ok=True)
-        raise
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        if fd >= 0:
-            os.close(fd)
-        tmp_path.unlink(missing_ok=True)
-        raise SnapshotError(
-            f"Failed to download OSV snapshot for {slug!r}: {exc}"
-        ) from exc
+        if not moved:
+            tmp_path.unlink(missing_ok=True)
 
 
 def _find_exact_child(parent: Path, expected_name: str) -> Path | None:
@@ -475,21 +489,21 @@ def _resolve_local_source_zip(slug: str, source_root: Path) -> Path:
     return resolved
 
 
-def _copy_local_ecosystem_zip(slug: str, source_dir: Path, dest_path: Path) -> None:
-    """Copy a validated local ecosystem zip into ``dest_path`` atomically."""
+def _copy_local_ecosystem_zip(slug: str, source_dir: Path, dest_path: Path) -> int:
+    """Copy a validated local ecosystem zip into ``dest_path`` atomically and return record count."""
     if not source_dir.exists() or not source_dir.is_dir() or source_dir.is_symlink():
         raise SnapshotError(f"Invalid --source-dir directory: {source_dir}")
     source_root = source_dir.resolve()
     src_path = _resolve_local_source_zip(slug, source_root)
 
     if src_path.resolve() == dest_path.resolve():
-        inspect_osv_zip(dest_path)
-        return
+        return inspect_osv_zip(dest_path)
 
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{dest_path.name}.", suffix=".tmp", dir=dest_path.parent
     )
     tmp_path = Path(tmp_name)
+    moved = False
     try:
         with src_path.open("rb") as src_fh, os.fdopen(fd, "wb") as dst_fh:
             fd = -1
@@ -498,13 +512,15 @@ def _copy_local_ecosystem_zip(slug: str, source_dir: Path, dest_path: Path) -> N
                 if not chunk:
                     break
                 dst_fh.write(chunk)
-        inspect_osv_zip(tmp_path)
+        record_count = inspect_osv_zip(tmp_path)
         tmp_path.replace(dest_path)
-    except Exception:
+        moved = True
+        return record_count
+    finally:
         if fd >= 0:
             os.close(fd)
-        tmp_path.unlink(missing_ok=True)
-        raise
+        if not moved:
+            tmp_path.unlink(missing_ok=True)
 
 
 def _ensure_snapshot_dir(snapshot_dir: Path) -> Path:
@@ -639,6 +655,27 @@ def validate_manifest(data: Any) -> dict[str, Any]:
     return data
 
 
+def _build_and_write_manifest(
+    snapshot_root: Path,
+    manifest_entries: list[dict[str, Any]],
+    resolved_date: str,
+) -> dict[str, Any]:
+    """Sort entries, compute deterministic ``snapshot_id``, and write ``manifest.json`` atomically."""
+    sorted_entries = sorted(manifest_entries, key=lambda item: item["ecosystem"])
+    manifest: dict[str, Any] = {
+        "ecosystems": sorted_entries,
+        "manifest_version": MANIFEST_VERSION,
+        "snapshot_date": resolved_date,
+        "snapshot_id": compute_snapshot_id(sorted_entries),
+    }
+
+    manifest_path = snapshot_root / MANIFEST_FILENAME
+    if manifest_path.is_symlink():
+        raise SnapshotError(f"Refusing to overwrite symlink manifest: {manifest_path}")
+    _write_atomic_bytes(manifest_path, serialize_json(manifest).encode("utf-8"))
+    return manifest
+
+
 def pin_snapshot(
     snapshot_dir: Path,
     *,
@@ -692,19 +729,7 @@ def pin_snapshot(
             }
         )
 
-    manifest_entries.sort(key=lambda item: item["ecosystem"])
-    manifest: dict[str, Any] = {
-        "ecosystems": manifest_entries,
-        "manifest_version": MANIFEST_VERSION,
-        "snapshot_date": resolved_date,
-        "snapshot_id": compute_snapshot_id(manifest_entries),
-    }
-
-    manifest_path = snapshot_root / MANIFEST_FILENAME
-    if manifest_path.is_symlink():
-        raise SnapshotError(f"Refusing to overwrite symlink manifest: {manifest_path}")
-    _write_atomic_bytes(manifest_path, serialize_json(manifest).encode("utf-8"))
-    return manifest
+    return _build_and_write_manifest(snapshot_root, manifest_entries, resolved_date)
 
 
 def fetch_snapshot(
@@ -715,7 +740,12 @@ def fetch_snapshot(
     allow_network: bool = False,
     snapshot_date: str | None = None,
 ) -> dict[str, Any]:
-    """Fetch ecosystem OSV zips (offline ``source_dir`` or gated HTTPS) and pin manifest."""
+    """Fetch ecosystem OSV zips (offline ``source_dir`` or gated HTTPS) and pin manifest.
+
+    All requested ecosystems are staged and validated in a temporary directory first;
+    archives and ``manifest.json`` are only moved into ``out_dir`` after every ecosystem
+    succeeds so failures leave no partial snapshot artifacts behind.
+    """
     slugs = normalize_ecosystems(ecosystems)
     resolved_date = (
         validate_snapshot_date(snapshot_date)
@@ -753,12 +783,40 @@ def fetch_snapshot(
         dest_path = out_root / f"{slug}.zip"
         if dest_path.is_symlink():
             raise SnapshotError(f"Refusing to overwrite symlink: {dest_path}")
-        if source_dir is not None:
-            _copy_local_ecosystem_zip(slug, source_dir, dest_path)
-        else:
-            _download_ecosystem_zip(slug, dest_path)
 
-    return pin_snapshot(out_root, snapshot_date=resolved_date)
+    with tempfile.TemporaryDirectory(prefix=".sbvr-stage-", dir=out_root) as stage_str:
+        stage_dir = Path(stage_str)
+        staged: list[tuple[str, Path, dict[str, Any]]] = []
+        for slug in slugs:
+            staged_path = stage_dir / f"{slug}.zip"
+            if source_dir is not None:
+                record_count = _copy_local_ecosystem_zip(slug, source_dir, staged_path)
+            else:
+                record_count = _download_ecosystem_zip(slug, staged_path)
+            sha256_hex, size_bytes = compute_file_sha256(staged_path)
+            staged.append(
+                (
+                    slug,
+                    staged_path,
+                    {
+                        "ecosystem": ECOSYSTEM_MAP[slug],
+                        "file": f"{slug}.zip",
+                        "record_count": record_count,
+                        "sha256": sha256_hex,
+                        "size": size_bytes,
+                    },
+                )
+            )
+
+        manifest_entries: list[dict[str, Any]] = []
+        for slug, staged_path, entry in staged:
+            dest_path = out_root / f"{slug}.zip"
+            if dest_path.is_symlink():
+                raise SnapshotError(f"Refusing to overwrite symlink: {dest_path}")
+            staged_path.replace(dest_path)
+            manifest_entries.append(entry)
+
+    return _build_and_write_manifest(out_root, manifest_entries, resolved_date)
 
 
 def verify_snapshot(snapshot_dir: Path) -> dict[str, Any]:
