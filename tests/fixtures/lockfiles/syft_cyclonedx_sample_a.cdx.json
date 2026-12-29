@@ -1,0 +1,54 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:11111111-1111-4111-8111-111111111111",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-29T00:00:01Z",
+    "component": {
+      "type": "container",
+      "name": "ghcr.io/example/app",
+      "version": "sha256:aaa",
+      "bom-ref": "random-root-aaa"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "b-pkg",
+      "version": "2.0.0",
+      "purl": "pkg:pypi/B_Pkg@2.0.0",
+      "bom-ref": "pkg:pypi/b-pkg@2.0.0?package-id=aaaa1111",
+      "properties": [
+        {
+          "name": "syft:image:created",
+          "value": "2026-12-29T00:00:01Z"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "python"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "a-pkg",
+      "version": "1.0.0",
+      "purl": "pkg:npm/A-Pkg@1.0.0",
+      "bom-ref": "pkg:npm/a-pkg@1.0.0?package-id=bbbb2222"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "random-root-aaa",
+      "dependsOn": [
+        "pkg:pypi/b-pkg@2.0.0?package-id=aaaa1111",
+        "pkg:npm/a-pkg@1.0.0?package-id=bbbb2222"
+      ]
+    },
+    {
+      "ref": "pkg:npm/a-pkg@1.0.0?package-id=bbbb2222",
+      "dependsOn": []
+    }
+  ]
+}

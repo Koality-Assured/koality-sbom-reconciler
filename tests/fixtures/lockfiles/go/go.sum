@@ -1,0 +1,8 @@
+github.com/example/synthmod v1.4.1 h1:ouP+r7X/OihLMnJCIMJWCv5dkqNReCZpol0rF92cKFE=
+github.com/example/synthmod v1.4.1/go.mod h1:7+/kT+SNDI3MHQh269ccb+7iJe8GVensq4MSYR6swJI=
+github.com/!azure/azure-sdk-for-go v1.11.1 h1:5cHkIl+U1dN8wQJDs5Es+lY4Y79l6x4g08HtXDINCR0=
+github.com/!azure/azure-sdk-for-go v1.11.1/go.mod h1:MAgx6rem8ZNI9wgjRMRwKlWcFr6Sltw/APt3hP6QLI0=
+github.com/example/pseudo v0.0.0-20231010123456-0123456789ab h1:4g/n60xhHnQzWyWvYBQj0sN4xo9P5HpWPKfST15tTZU=
+github.com/example/pseudo v0.0.0-20231010123456-0123456789ab/go.mod h1:aNmJIhr200vqmIYy4L4XM9mjWKGCQhp9SHstubn1buE=
+github.com/example/legacy v2.0.0+incompatible/go.mod h1:5BQjVaH0IgGAnfpvdqiCxKgtijWF9tIUXFgP1+Km9i4=
+github.com/example/mixedCase v0.5.0 h1:Nvj4br0r8w/jwTKJBc+BV93+QFFIzv6d1ihKJWmB7gI=

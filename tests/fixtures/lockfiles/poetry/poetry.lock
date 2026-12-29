@@ -1,0 +1,60 @@
+[[package]]
+name = "Requests_Synth"
+version = "2.32.0"
+description = "Synthetic HTTP library"
+optional = false
+python-versions = ">=3.8"
+groups = ["main"]
+files = [
+    {file = "requests_synth-2.32.0.tar.gz", hash = "sha256:0c3d8cf0d02af4c99f9dbd351591fe5098c1edbcbf854539ac9b5d02df373cf0"},
+    {file = "requests_synth-2.32.0-py3-none-any.whl", hash = "sha256:217b86f88d2a522c00f60a0c6a44562948f595e25d835b20640a27a5cc96349a"},
+]
+
+[[package]]
+name = "Marker_Dup"
+version = "1.0.0"
+optional = false
+groups = ["main"]
+markers = "python_version < '3.12'"
+files = [
+    {file = "marker_dup-1.0.0.whl", hash = "sha256:14e36e5015c60d8138054529b2ee25b73809cde19a9d434a8358d3fff6f28474"},
+]
+
+[[package]]
+name = "Marker_Dup"
+version = "2.0.0"
+optional = false
+groups = ["main"]
+markers = "python_version >= '3.12'"
+files = [
+    {file = "marker_dup-2.0.0.whl", hash = "sha256:b1b035f36ded83618d237dec75972bf59fa100052f865ac6bad8ee5675b417fe"},
+]
+
+[[package]]
+name = "Dev_Tool"
+version = "3.1.0"
+optional = false
+groups = ["dev"]
+
+[[package]]
+name = "Opt_Lib"
+version = "0.4.0"
+optional = true
+groups = ["main"]
+
+[[package]]
+name = "Secret_Git_Pkg"
+version = "0.3.0"
+optional = false
+groups = ["main"]
+
+[package.source]
+type = "git"
+url = "https://bot:SUPER_SECRET_POETRY_TOKEN@github.com/example/secret-git.git?api_key=POETRY_QUERY_SECRET"
+reference = "main"
+resolved_reference = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+
+[metadata]
+lock-version = "2.1"
+python-versions = "^3.11"
+content-hash = "0123456789abcdef"
