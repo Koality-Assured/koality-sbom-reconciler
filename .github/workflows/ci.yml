@@ -33,7 +33,7 @@ jobs:
       - name: Build Wheel & Verify Bundled Schemas
         run: |
           python -m build --wheel --outdir dist
-          python -c "import zipfile, glob; z = zipfile.ZipFile(glob.glob('dist/*.whl')[0]); names = set(z.namelist()); assert 'sbom_reconciler/schemas/cyclonedx-1.6-subset.schema.json' in names; assert 'sbom_reconciler/schemas/findings-envelope-v0.schema.json' in names; assert not any(n.startswith('assets/') for n in names)"
+          python -c "import zipfile, glob; z = zipfile.ZipFile(glob.glob('dist/*.whl')[0]); names = set(z.namelist()); assert 'sbom_reconciler/configs/matcher-config.json' in names; assert 'sbom_reconciler/schemas/cyclonedx-1.6-subset.schema.json' in names; assert 'sbom_reconciler/schemas/findings-envelope-v0.schema.json' in names; assert not any(n.startswith('assets/') for n in names)"
 
       - name: Run Ruff Format Check
         run: ruff format --check
