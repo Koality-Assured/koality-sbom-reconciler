@@ -1,0 +1,78 @@
+{
+  "components": {
+    "added": [
+      {
+        "ecosystem": "go",
+        "id": "pkg:golang/github.com/Example/SynthMod",
+        "match_source": "purl",
+        "name": "github.com/Example/SynthMod",
+        "purl": "pkg:golang/github.com/Example/SynthMod@v1.4.1",
+        "version": "v1.4.1"
+      },
+      {
+        "ecosystem": "go",
+        "id": "pkg:golang/golang.org/x/synthnet",
+        "match_source": "purl",
+        "name": "golang.org/x/synthnet",
+        "purl": "pkg:golang/golang.org/x/synthnet@v0.24.0",
+        "version": "v0.24.0"
+      },
+      {
+        "ecosystem": "npm",
+        "id": "pkg:npm/fallback-added",
+        "match_source": "ecosystem_name",
+        "name": "fallback-added",
+        "purl": null,
+        "version": "2.0.0"
+      }
+    ],
+    "removed": [
+      {
+        "ecosystem": "pypi",
+        "id": "pkg:pypi/demo-pkg",
+        "match_source": "purl",
+        "name": "demo-pkg",
+        "purl": "pkg:pypi/demo-pkg@1.4.0",
+        "version": "1.4.0"
+      }
+    ],
+    "summary": {
+      "added_count": 3,
+      "base_component_count": 7,
+      "removed_count": 1,
+      "target_component_count": 10,
+      "unchanged_count": 3,
+      "unmatched_base_count": 1,
+      "unmatched_target_count": 2,
+      "version_bumped_count": 2
+    },
+    "version_bumped": [
+      {
+        "ecosystem": "npm",
+        "from_purl": "pkg:npm/%40scope/example-lib@1.2.3",
+        "from_version": "1.2.3",
+        "id": "pkg:npm/%40scope/example-lib",
+        "match_source": "purl",
+        "name": "@scope/example-lib",
+        "to_purl": "pkg:npm/%40scope/example-lib@1.2.4",
+        "to_version": "1.2.4"
+      },
+      {
+        "ecosystem": "npm",
+        "from_purl": "pkg:npm/clean-synth@1.0.0",
+        "from_version": "1.0.0",
+        "id": "pkg:npm/clean-synth",
+        "match_source": "purl",
+        "name": "clean-synth",
+        "to_purl": "pkg:npm/clean-synth@1.1.0",
+        "to_version": "1.1.0"
+      }
+    ]
+  },
+  "diff_version": "1",
+  "engine": {
+    "name": "koality-sbom-reconciler",
+    "version": "0.1.0"
+  },
+  "findings_delta": null
+}

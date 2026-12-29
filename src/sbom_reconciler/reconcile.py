@@ -943,48 +943,17 @@ def validate_envelope_v0(
     return sorted(errors)
 
 
-def reconcile_sbom(
-    sbom_path: Path | str,
-    snapshot_dir: Path | str,
+def _reconcile_parsed_bom(
+    bom: dict[str, Any],
     *,
-    config_path: Path | str | None = None,
-    ingested_at: str = EPOCH_SENTINEL,
+    norm_sbom_path: str,
+    manifest: dict[str, Any],
+    by_purl: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]],
+    by_name: dict[tuple[str, str], list[tuple[dict[str, Any], dict[str, Any]]]],
+    config: MatcherConfig,
+    normalized_ingested_at: str,
 ) -> dict[str, Any]:
-    """Reconcile a CycloneDX 1.6 SBOM against a verified pinned OSV snapshot.
-
-    Always verifies the pinned snapshot offline first and fails closed with
-    ``ReconcileError`` on invalid config, invalid SBOM, or tampered snapshot.
-    """
-    config = load_matcher_config(config_path)
-    normalized_ingested_at = normalize_rfc3339_utc(ingested_at)
-
-    # Always verify the pinned snapshot offline first (fail closed).
-    snapshot_path = Path(snapshot_dir)
-    try:
-        verify_snapshot(snapshot_path)
-    except (SnapshotIntegrityError, SnapshotError, OSError) as exc:
-        raise ReconcileError(f"Snapshot verification failed: {exc}") from exc
-
-    snapshot_root = snapshot_path.resolve()
-    try:
-        manifest = strict_json_loads(
-            (snapshot_root / MANIFEST_FILENAME).read_text(encoding="utf-8")
-        )
-    except (OSError, UnicodeDecodeError, JsonParseError) as exc:
-        raise ReconcileError(
-            f"Failed to read verified snapshot manifest: {exc}"
-        ) from exc
-
-    sbom_file = Path(sbom_path)
-    try:
-        bom_text = sbom_file.read_text(encoding="utf-8")
-        bom = parse_bom_text(bom_text)
-    except (OSError, UnicodeDecodeError, JsonParseError, BomValidationError) as exc:
-        raise ReconcileError(f"Invalid SBOM {sbom_file}: {exc}") from exc
-
-    norm_sbom_path = _normalize_sbom_path(sbom_path)
-    by_purl, by_name = _load_osv_index(snapshot_root, manifest, config)
-
+    """Reconcile an already-parsed BOM against an already-loaded verified OSV index."""
     components = _flatten_components(bom)
     unmatched_count = 0
     findings: list[dict[str, Any]] = []
@@ -1191,3 +1160,55 @@ def reconcile_sbom(
         )
 
     return envelope
+
+
+def reconcile_sbom(
+    sbom_path: Path | str,
+    snapshot_dir: Path | str,
+    *,
+    config_path: Path | str | None = None,
+    ingested_at: str = EPOCH_SENTINEL,
+) -> dict[str, Any]:
+    """Reconcile a CycloneDX 1.6 SBOM against a verified pinned OSV snapshot.
+
+    Always verifies the pinned snapshot offline first and fails closed with
+    ``ReconcileError`` on invalid config, invalid SBOM, or tampered snapshot.
+    """
+    config = load_matcher_config(config_path)
+    normalized_ingested_at = normalize_rfc3339_utc(ingested_at)
+
+    # Always verify the pinned snapshot offline first (fail closed).
+    snapshot_path = Path(snapshot_dir)
+    try:
+        verify_snapshot(snapshot_path)
+    except (SnapshotIntegrityError, SnapshotError, OSError) as exc:
+        raise ReconcileError(f"Snapshot verification failed: {exc}") from exc
+
+    snapshot_root = snapshot_path.resolve()
+    try:
+        manifest = strict_json_loads(
+            (snapshot_root / MANIFEST_FILENAME).read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeDecodeError, JsonParseError) as exc:
+        raise ReconcileError(
+            f"Failed to read verified snapshot manifest: {exc}"
+        ) from exc
+
+    sbom_file = Path(sbom_path)
+    try:
+        bom_text = sbom_file.read_text(encoding="utf-8")
+        bom = parse_bom_text(bom_text)
+    except (OSError, UnicodeDecodeError, JsonParseError, BomValidationError) as exc:
+        raise ReconcileError(f"Invalid SBOM {sbom_file}: {exc}") from exc
+
+    norm_sbom_path = _normalize_sbom_path(sbom_path)
+    by_purl, by_name = _load_osv_index(snapshot_root, manifest, config)
+    return _reconcile_parsed_bom(
+        bom,
+        norm_sbom_path=norm_sbom_path,
+        manifest=manifest,
+        by_purl=by_purl,
+        by_name=by_name,
+        config=config,
+        normalized_ingested_at=normalized_ingested_at,
+    )

@@ -1,0 +1,78 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "name": "clean-synth",
+      "purl": "pkg:npm/clean-synth@1.1.0",
+      "type": "library",
+      "version": "1.1.0"
+    },
+    {
+      "name": "fallback-added",
+      "properties": [
+        {
+          "name": "ecosystem",
+          "value": "npm"
+        }
+      ],
+      "type": "library",
+      "version": "2.0.0"
+    },
+    {
+      "name": "github.com/Example/SynthMod",
+      "purl": "pkg:golang/github.com/Example/SynthMod@v1.4.1",
+      "type": "library",
+      "version": "v1.4.1"
+    },
+    {
+      "name": "github.com/example/synthmod",
+      "purl": "pkg:golang/github.com/example/synthmod@v1.4.1",
+      "type": "library",
+      "version": "v1.4.1"
+    },
+    {
+      "name": "golang.org/x/synthnet",
+      "purl": "pkg:golang/golang.org/x/synthnet@v0.24.0",
+      "type": "library",
+      "version": "v0.24.0"
+    },
+    {
+      "name": "lodash-synth",
+      "purl": "pkg:npm/lodash-synth@4.17.20",
+      "type": "library",
+      "version": "4.17.20"
+    },
+    {
+      "name": "mystery-unmatched-t1",
+      "type": "library",
+      "version": "0.1.0"
+    },
+    {
+      "name": "mystery-unmatched-t2",
+      "type": "library",
+      "version": "0.2.0"
+    },
+    {
+      "name": "requests-synth",
+      "purl": "pkg:pypi/requests-synth@2.32.0",
+      "type": "library",
+      "version": "2.32.0"
+    },
+    {
+      "group": "@scope",
+      "name": "example-lib",
+      "purl": "pkg:npm/%40scope/example-lib@1.2.4",
+      "type": "library",
+      "version": "1.2.4"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "name": "diff-demo-app",
+      "type": "application",
+      "version": "1.1.0"
+    }
+  },
+  "specVersion": "1.6",
+  "version": 1
+}
