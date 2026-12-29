@@ -800,6 +800,285 @@ def test_cvss_v3_base_score_calculation() -> None:
         == 0.0
     )
     assert compute_cvss_v3_base_score("CVSS:2.0/AV:N/AC:L/Au:N/C:P/I:P/A:P") is None
+    # Unknown extra metric rejected
+    assert (
+        compute_cvss_v3_base_score("CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/X:Y")
+        is None
+    )
+    # Duplicate metric key rejected
+    assert (
+        compute_cvss_v3_base_score("CVSS:3.1/AV:N/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
+        is None
+    )
+    assert (
+        compute_cvss_v3_base_score("CVSS:3.1/AV:N/AV:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
+        is None
+    )
+
+
+def test_unparseable_and_degenerate_ranges_fail_closed() -> None:
+    cand = parse_version("1.5.0", "semver")
+
+    # Unparseable fixed bound must fail closed (never leave [1.0.0, +inf) open).
+    hit, fixed = match_affected_entry(
+        cand,
+        {
+            "ranges": [
+                {
+                    "type": "SEMVER",
+                    "events": [{"introduced": "1.0.0"}, {"fixed": "NOT_A_VER"}],
+                }
+            ]
+        },
+    )
+    assert (hit, fixed) == (False, None)
+
+    # Unparseable introduced bound must also fail closed.
+    hit, fixed = match_affected_entry(
+        cand,
+        {
+            "ranges": [
+                {
+                    "type": "SEMVER",
+                    "events": [{"introduced": "BAD_INTRO"}, {"fixed": "2.0.0"}],
+                }
+            ]
+        },
+    )
+    assert (hit, fixed) == (False, None)
+
+    # Zero-width degenerate [1.0.0, 1.0.0) must not match 1.0.0.
+    v1 = parse_version("1.0.0", "semver")
+    assert match_affected_entry(
+        v1,
+        {
+            "ranges": [
+                {
+                    "type": "SEMVER",
+                    "events": [{"introduced": "1.0.0"}, {"fixed": "1.0.0"}],
+                }
+            ]
+        },
+    ) == (False, None)
+
+    # Inverted [2.0.0, 1.0.0) must not match.
+    assert match_affected_entry(
+        v1,
+        {
+            "ranges": [
+                {
+                    "type": "SEMVER",
+                    "events": [{"introduced": "2.0.0"}, {"fixed": "1.0.0"}],
+                }
+            ]
+        },
+    ) == (False, None)
+
+    # Adjacent non-degenerate intervals [0, 1.0.0) and [1.0.0, 2.0.0) still match 1.0.0.
+    assert match_affected_entry(
+        v1,
+        {
+            "ranges": [
+                {
+                    "type": "SEMVER",
+                    "events": [
+                        {"introduced": "0"},
+                        {"fixed": "1.0.0"},
+                        {"introduced": "1.0.0"},
+                        {"fixed": "2.0.0"},
+                    ],
+                }
+            ]
+        },
+    ) == (True, "2.0.0")
+
+
+def test_unmapped_severity_raw_and_cvss_v4_preserved(tmp_path: Path) -> None:
+    cvss4 = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
+    snap = _make_snapshot(
+        tmp_path,
+        {
+            "npm": [
+                {
+                    "id": "OSV-SYNTH-UNMAP-0001",
+                    "modified": "2026-12-28T00:00:00Z",
+                    "database_specific": {"severity": "SEVERE_CUSTOM"},
+                    "affected": [
+                        {
+                            "package": {
+                                "ecosystem": "npm",
+                                "name": "unmap-pkg",
+                                "purl": "pkg:npm/unmap-pkg",
+                            },
+                            "ranges": [
+                                {
+                                    "type": "SEMVER",
+                                    "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                                }
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "id": "OSV-SYNTH-CVSS4-0001",
+                    "modified": "2026-12-28T00:00:00Z",
+                    "severity": [{"type": "CVSS_V4", "score": cvss4}],
+                    "affected": [
+                        {
+                            "package": {
+                                "ecosystem": "npm",
+                                "name": "cvss4-pkg",
+                                "purl": "pkg:npm/cvss4-pkg",
+                            },
+                            "ranges": [
+                                {
+                                    "type": "SEMVER",
+                                    "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                                }
+                            ],
+                        }
+                    ],
+                },
+            ]
+        },
+    )
+    bom = _write_bom(
+        tmp_path / "sev.cdx.json",
+        [
+            {
+                "type": "library",
+                "name": "unmap-pkg",
+                "version": "1.0.0",
+                "purl": "pkg:npm/unmap-pkg@1.0.0",
+            },
+            {
+                "type": "library",
+                "name": "cvss4-pkg",
+                "version": "1.0.0",
+                "purl": "pkg:npm/cvss4-pkg@1.0.0",
+            },
+        ],
+    )
+    envelope = reconcile_sbom(bom, snap)
+    assert validate_envelope_v0(envelope) == []
+    by_rule = {f["rule_id"]: f for f in envelope["findings"]}
+    assert by_rule["OSV-SYNTH-UNMAP-0001"]["severity"] == "medium"
+    assert by_rule["OSV-SYNTH-UNMAP-0001"]["severity_raw"] == "SEVERE_CUSTOM"
+    assert by_rule["OSV-SYNTH-CVSS4-0001"]["severity"] == "medium"
+    assert by_rule["OSV-SYNTH-CVSS4-0001"]["severity_raw"] == cvss4
+
+
+def test_rule_version_utc_normalized_and_fractional_ordering(tmp_path: Path) -> None:
+    snap = _make_snapshot(
+        tmp_path,
+        {
+            "npm": [
+                {
+                    "id": "CVE-2026-90001",
+                    "aliases": ["GHSA-synth-tz01-0001"],
+                    "modified": "2026-12-28T01:00:00+02:00",  # 2026-12-27T23:00:00Z (older)
+                    "affected": [
+                        {
+                            "package": {
+                                "ecosystem": "npm",
+                                "name": "tz-pkg",
+                                "purl": "pkg:npm/tz-pkg",
+                            },
+                            "ranges": [
+                                {
+                                    "type": "SEMVER",
+                                    "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                                }
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "id": "GHSA-synth-tz01-0001",
+                    "aliases": ["CVE-2026-90001"],
+                    "modified": "2026-12-28T00:00:00.5Z",  # newer than 00:00:00Z and +02:00
+                    "affected": [
+                        {
+                            "package": {
+                                "ecosystem": "npm",
+                                "name": "tz-pkg",
+                                "purl": "pkg:npm/tz-pkg",
+                            },
+                            "ranges": [
+                                {
+                                    "type": "SEMVER",
+                                    "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                                }
+                            ],
+                        }
+                    ],
+                },
+                {
+                    "id": "OSV-SYNTH-TZ-0002",
+                    "aliases": ["CVE-2026-90001"],
+                    "modified": "2026-12-28T00:00:00Z",
+                    "affected": [
+                        {
+                            "package": {
+                                "ecosystem": "npm",
+                                "name": "tz-pkg",
+                                "purl": "pkg:npm/tz-pkg",
+                            },
+                            "ranges": [
+                                {
+                                    "type": "SEMVER",
+                                    "events": [{"introduced": "0"}, {"fixed": "2.0.0"}],
+                                }
+                            ],
+                        }
+                    ],
+                },
+            ]
+        },
+    )
+    bom = _write_bom(
+        tmp_path / "tz.cdx.json",
+        [
+            {
+                "type": "library",
+                "name": "tz-pkg",
+                "version": "1.0.0",
+                "purl": "pkg:npm/tz-pkg@1.0.0",
+            }
+        ],
+    )
+    envelope = reconcile_sbom(bom, snap)
+    assert len(envelope["findings"]) == 1
+    assert envelope["findings"][0]["rule_version"] == "2026-12-28T00:00:00.5Z"
+
+
+def test_matcher_config_rejects_dup_normalized_keys_and_bad_version(
+    tmp_path: Path,
+) -> None:
+    # Duplicate normalized key in severity_mapping
+    cfg_dup_sev = _load_default_config_dict()
+    cfg_dup_sev["severity_mapping"]["High"] = "high"
+    p_dup_sev = tmp_path / "dup_sev.json"
+    p_dup_sev.write_text(json.dumps(cfg_dup_sev), encoding="utf-8")
+    with pytest.raises(ReconcileError, match="Duplicate normalized severity_mapping"):
+        load_matcher_config(p_dup_sev)
+
+    # Duplicate normalized key in ecosystems
+    cfg_dup_eco = _load_default_config_dict()
+    cfg_dup_eco["ecosystems"]["NPM"] = dict(cfg_dup_eco["ecosystems"]["npm"])
+    p_dup_eco = tmp_path / "dup_eco.json"
+    p_dup_eco.write_text(json.dumps(cfg_dup_eco), encoding="utf-8")
+    with pytest.raises(ReconcileError, match="Duplicate normalized ecosystem"):
+        load_matcher_config(p_dup_eco)
+
+    # matcher_config_version with trailing newline or surrounding whitespace
+    for bad_ver in ("1.0.0\n", "1.0.0\r", " 1.0.0", "1.0.0 "):
+        cfg_bad_ver = _load_default_config_dict()
+        cfg_bad_ver["matcher_config_version"] = bad_ver
+        p_bad_ver = tmp_path / "bad_ver.json"
+        p_bad_ver.write_text(json.dumps(cfg_bad_ver), encoding="utf-8")
+        with pytest.raises(ReconcileError, match="matcher_config_version"):
+            load_matcher_config(p_bad_ver)
 
 
 def test_raw_utf8_lf_stdout_under_cp1252(tmp_path: Path) -> None:

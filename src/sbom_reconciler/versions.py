@@ -247,9 +247,12 @@ def _evaluate_range_events(
 ) -> tuple[bool, str | None]:
     """Evaluate a single OSV ``ranges[].events`` array against ``candidate``.
 
-    Returns ``(is_affected, fixed_version_or_none)``.
+    Fails closed (returns ``(False, None)``) if any event bound cannot be parsed
+    for ``scheme`` so an unparseable ``fixed``/``limit`` endpoint never leaves a
+    range open-ended. Also discards zero-width/inverted degenerate
+    ``(introduced, fixed/limit)`` pairs where ``fixed <= introduced``.
     """
-    parsed_events: list[tuple[_BoundKey, int, str, str]] = []
+    raw_parsed: list[tuple[_BoundKey, int, str, str]] = []
     for event in events:
         if not isinstance(event, dict):
             continue
@@ -260,10 +263,27 @@ def _evaluate_range_events(
             try:
                 bound = _parse_event_bound(raw_val, kind, scheme)
             except VersionParseError:
-                continue
-            parsed_events.append(
-                (bound, _EVENT_KIND_ORDER[kind], kind, raw_val.strip())
-            )
+                return False, None
+            raw_parsed.append((bound, _EVENT_KIND_ORDER[kind], kind, raw_val.strip()))
+
+    if not raw_parsed:
+        return False, None
+
+    # Discard degenerate consecutive [introduced, fixed/limit) pairs where end <= start.
+    parsed_events: list[tuple[_BoundKey, int, str, str]] = []
+    idx = 0
+    while idx < len(raw_parsed):
+        curr = raw_parsed[idx]
+        if (
+            idx + 1 < len(raw_parsed)
+            and curr[2] == "introduced"
+            and raw_parsed[idx + 1][2] in ("fixed", "limit")
+            and raw_parsed[idx + 1][0] <= curr[0]
+        ):
+            idx += 2
+            continue
+        parsed_events.append(curr)
+        idx += 1
 
     if not parsed_events:
         return False, None

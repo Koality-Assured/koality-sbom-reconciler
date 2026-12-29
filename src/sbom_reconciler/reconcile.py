@@ -107,6 +107,7 @@ _FINDING_KNOWN_KEYS = frozenset(
 )
 
 # CVSS v3.0 / v3.1 base metric weights (FIRST specification).
+_CVSS_REQUIRED_KEYS = frozenset({"AV", "AC", "PR", "UI", "S", "C", "I", "A"})
 _CVSS_AV = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.20}
 _CVSS_AC = {"L": 0.77, "H": 0.44}
 _CVSS_PR_UNCHANGED = {"N": 0.85, "L": 0.62, "H": 0.27}
@@ -211,8 +212,16 @@ def load_matcher_config(path: Path | str | None = None) -> MatcherConfig:
         raise ReconcileError(f"Invalid matcher config schema ({'; '.join(parts)})")
 
     cfg_version = data["matcher_config_version"]
-    if not isinstance(cfg_version, str) or not cfg_version.strip():
-        raise ReconcileError("matcher_config_version must be a non-empty string")
+    if (
+        not isinstance(cfg_version, str)
+        or not cfg_version
+        or cfg_version != cfg_version.strip()
+        or "\n" in cfg_version
+        or "\r" in cfg_version
+    ):
+        raise ReconcileError(
+            "matcher_config_version must be a non-empty string without surrounding whitespace or newlines"
+        )
 
     alias_dedupe = data["alias_deduplication"]
     if type(alias_dedupe) is not bool:
@@ -248,7 +257,12 @@ def load_matcher_config(path: Path | str | None = None) -> MatcherConfig:
             raise ReconcileError(
                 f"Invalid severity_mapping value for {raw_k!r}: {raw_v!r}"
             )
-        severity_mapping[raw_k.strip().lower()] = raw_v
+        norm_sev_key = raw_k.strip().lower()
+        if norm_sev_key in severity_mapping:
+            raise ReconcileError(
+                f"Duplicate normalized severity_mapping key: {raw_k!r} (normalizes to {norm_sev_key!r})"
+            )
+        severity_mapping[norm_sev_key] = raw_v
 
     raw_thresholds = data["cvss_v3_thresholds"]
     if (
@@ -308,15 +322,20 @@ def load_matcher_config(path: Path | str | None = None) -> MatcherConfig:
                 f"ecosystems.{slug} is enabled with unsupported version_scheme {scheme!r}; "
                 f"supported schemes: {sorted(_SUPPORTED_SCHEMES)}"
             )
-        ecosystems[slug.strip().lower()] = EcosystemConfig(
-            slug=slug.strip().lower(),
+        norm_slug = slug.strip().lower()
+        if norm_slug in ecosystems:
+            raise ReconcileError(
+                f"Duplicate normalized ecosystem key: {slug!r} (normalizes to {norm_slug!r})"
+            )
+        ecosystems[norm_slug] = EcosystemConfig(
+            slug=norm_slug,
             osv_name=osv_name.strip(),
             enabled=enabled,
             version_scheme=scheme.strip().lower(),
         )
 
     return MatcherConfig(
-        matcher_config_version=cfg_version.strip(),
+        matcher_config_version=cfg_version,
         ecosystems=ecosystems,
         default_severity=default_severity,
         severity_mapping=severity_mapping,
@@ -373,18 +392,26 @@ def _cvss_v3_roundup(value: float) -> float:
 
 
 def compute_cvss_v3_base_score(vector: str) -> float | None:
-    """Compute the FIRST CVSS v3.0/v3.1 base score for a vector string, or None."""
+    """Compute the FIRST CVSS v3.0/v3.1 base score for a vector string, or None.
+
+    Requires exactly the 8 base metric keys with no duplicate or unknown metrics.
+    """
     if not isinstance(vector, str):
         return None
     parts = vector.strip().split("/")
-    if len(parts) < 9 or parts[0] not in ("CVSS:3.0", "CVSS:3.1"):
+    if len(parts) != 9 or parts[0] not in ("CVSS:3.0", "CVSS:3.1"):
         return None
     metrics: dict[str, str] = {}
     for part in parts[1:]:
         if ":" not in part:
             return None
         key, val = part.split(":", 1)
+        if key not in _CVSS_REQUIRED_KEYS or key in metrics:
+            return None
         metrics[key] = val
+
+    if set(metrics.keys()) != _CVSS_REQUIRED_KEYS:
+        return None
 
     try:
         scope = metrics["S"]
@@ -423,9 +450,15 @@ def _map_record_severity(
     record: dict[str, Any],
     config: MatcherConfig,
 ) -> tuple[str, str | None]:
-    """Map an OSV record's severity to canonical envelope severity + optional raw string."""
+    """Map an OSV record's severity to canonical envelope severity + optional raw string.
+
+    When no CVSS_V3 score or mapped ``database_specific.severity`` label applies,
+    falls back to ``config.default_severity`` while still preserving any unmapped
+    ``database_specific.severity`` label or ``CVSS_V4`` vector string as ``severity_raw``.
+    """
     best_sev: str | None = None
     best_raw: str | None = None
+    fallback_raw: str | None = None
 
     raw_severities = record.get("severity")
     if isinstance(raw_severities, list):
@@ -454,23 +487,33 @@ def _map_record_severity(
                     ):
                         best_sev = mapped
                         best_raw = score_str.strip()
+            elif (
+                sev_type == "CVSS_V4"
+                and isinstance(score_str, str)
+                and score_str.strip()
+                and fallback_raw is None
+            ):
+                fallback_raw = score_str.strip()
 
     db_specific = record.get("database_specific")
     if isinstance(db_specific, dict):
         raw_label = db_specific.get("severity")
         if isinstance(raw_label, str) and raw_label.strip():
-            mapped = config.severity_mapping.get(raw_label.strip().lower())
+            cleaned_label = raw_label.strip()
+            mapped = config.severity_mapping.get(cleaned_label.lower())
             if mapped is not None:
                 if (
                     best_sev is None
                     or _SEVERITY_RANK[mapped] < _SEVERITY_RANK[best_sev]
                 ):
                     best_sev = mapped
-                    best_raw = raw_label.strip()
+                    best_raw = cleaned_label
+            elif fallback_raw is None:
+                fallback_raw = cleaned_label
 
     if best_sev is not None:
         return best_sev, best_raw
-    return config.default_severity, None
+    return config.default_severity, fallback_raw
 
 
 def _normalize_package_name(ecosystem_slug: str, raw_name: str) -> str:
@@ -1000,13 +1043,23 @@ def reconcile_sbom(
                     fixed_candidates.append(item.fixed_version)
                 mod = item.record.get("modified")
                 if isinstance(mod, str) and mod.strip():
-                    modified_values.append(mod.strip())
+                    mod_raw = mod.strip()
+                    try:
+                        modified_values.append(normalize_rfc3339_utc(mod_raw))
+                    except ReconcileError:
+                        modified_values.append(mod_raw)
                 summary = item.record.get("summary")
                 if isinstance(summary, str) and summary.strip():
                     summaries.append(summary.strip())
                 sev, raw_sev = _map_record_severity(item.record, config)
                 if best_sev is None or _SEVERITY_RANK[sev] < _SEVERITY_RANK[best_sev]:
                     best_sev = sev
+                    best_raw_sev = raw_sev
+                elif (
+                    best_raw_sev is None
+                    and raw_sev is not None
+                    and _SEVERITY_RANK[sev] == _SEVERITY_RANK[best_sev]
+                ):
                     best_raw_sev = raw_sev
 
             if config.alias_deduplication:
@@ -1018,7 +1071,21 @@ def reconcile_sbom(
             fixed_version = pick_lowest_fixed_version(
                 fixed_candidates, eco_cfg.version_scheme
             )
-            rule_version = max(modified_values) if modified_values else None
+            if modified_values:
+                parsed_mods: list[tuple[datetime, str]] = []
+                for mod_val in modified_values:
+                    try:
+                        dt = datetime.fromisoformat(mod_val[:-1] + "+00:00")
+                        parsed_mods.append((dt, mod_val))
+                    except ValueError:
+                        continue
+                rule_version = (
+                    max(parsed_mods, key=lambda pair: (pair[0], pair[1]))[1]
+                    if parsed_mods
+                    else max(modified_values)
+                )
+            else:
+                rule_version = None
             severity = best_sev if best_sev is not None else config.default_severity
             summary_text = (
                 sorted(set(summaries))[0]
