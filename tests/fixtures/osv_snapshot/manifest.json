@@ -1,0 +1,28 @@
+{
+  "ecosystems": [
+    {
+      "ecosystem": "Go",
+      "file": "go.zip",
+      "record_count": 2,
+      "sha256": "07ce40c9a91ae9910141ae6e5616ed5b7b3d820bc97aa7e469bde5deae3d85ab",
+      "size": 1097
+    },
+    {
+      "ecosystem": "PyPI",
+      "file": "pypi.zip",
+      "record_count": 2,
+      "sha256": "70201f515c5a88d8a0ae29ab6a794a158816059e3365c429bc13a4171665fcb6",
+      "size": 1124
+    },
+    {
+      "ecosystem": "npm",
+      "file": "npm.zip",
+      "record_count": 3,
+      "sha256": "a3d985f640f7c771a30f29ed0cbea65681b561ca3dc77667700515f5aa256d6f",
+      "size": 1716
+    }
+  ],
+  "manifest_version": 1,
+  "snapshot_date": "2026-12-28",
+  "snapshot_id": "af004248a12ab26047d5b66041b878ab165b8d90cc1729fab59b97c3e65569b6"
+}

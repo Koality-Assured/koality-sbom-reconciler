@@ -15,8 +15,16 @@ from sbom_reconciler.cyclonedx import (
 )
 from sbom_reconciler.json_io import JsonParseError, serialize_json
 from sbom_reconciler.purl import PurlError
+from sbom_reconciler.snapshot import (
+    SnapshotError,
+    SnapshotIntegrityError,
+    fetch_snapshot,
+    pin_snapshot,
+    verify_snapshot,
+)
 
 EXIT_OK = 0
+EXIT_INTEGRITY_ERROR = 1
 EXIT_ERROR = 2
 
 
@@ -52,6 +60,37 @@ def _handle_sbom_write(args: argparse.Namespace) -> int:
     bom = parse_bom_text(raw)
     canonical = normalize_bom(bom)
     _write_output_text(serialize_json(canonical), args.out)
+    return EXIT_OK
+
+
+def _handle_snapshot_fetch(args: argparse.Namespace) -> int:
+    """Fetch ecosystem OSV zips (offline source-dir or gated HTTPS) and pin manifest."""
+    source_dir = Path(args.source_dir) if args.source_dir is not None else None
+    manifest = fetch_snapshot(
+        args.ecosystems,
+        Path(args.out),
+        source_dir=source_dir,
+        allow_network=args.allow_network,
+        snapshot_date=args.snapshot_date,
+    )
+    _write_output_text(serialize_json(manifest), None)
+    return EXIT_OK
+
+
+def _handle_snapshot_pin(args: argparse.Namespace) -> int:
+    """Pin all ecosystem OSV zips in a directory into manifest format v1."""
+    manifest = pin_snapshot(
+        Path(args.dir),
+        snapshot_date=args.snapshot_date,
+    )
+    _write_output_text(serialize_json(manifest), None)
+    return EXIT_OK
+
+
+def _handle_snapshot_verify(args: argparse.Namespace) -> int:
+    """Verify a pinned OSV snapshot directory strictly offline."""
+    summary = verify_snapshot(Path(args.dir))
+    _write_output_text(serialize_json(summary), None)
     return EXIT_OK
 
 
@@ -104,11 +143,76 @@ def build_parser() -> argparse.ArgumentParser:
     )
     write_parser.set_defaults(handler=_handle_sbom_write)
 
+    snapshot_parser = subparsers.add_parser(
+        "snapshot",
+        help="Fetch, pin, and verify offline OSV vulnerability snapshots.",
+    )
+    snapshot_subparsers = snapshot_parser.add_subparsers(dest="snapshot_command")
+
+    fetch_parser = snapshot_subparsers.add_parser(
+        "fetch",
+        help="Fetch per-ecosystem OSV zips (offline --source-dir or gated HTTPS) and pin manifest.json.",
+    )
+    fetch_parser.add_argument(
+        "--ecosystems",
+        required=True,
+        help="Comma-separated list of ecosystems (go, maven, npm, pypi).",
+    )
+    fetch_parser.add_argument(
+        "--out",
+        required=True,
+        help="Output snapshot directory.",
+    )
+    fetch_parser.add_argument(
+        "--source-dir",
+        default=None,
+        help="Offline local source directory containing <ecosystem>.zip or <OSV_NAME>/all.zip.",
+    )
+    fetch_parser.add_argument(
+        "--snapshot-date",
+        default=None,
+        help="Explicit UTC snapshot date (YYYY-MM-DD); defaults to current UTC date.",
+    )
+    fetch_parser.add_argument(
+        "--allow-network",
+        action="store_true",
+        default=False,
+        help="Explicitly allow HTTPS fetch from osv-vulnerabilities.storage.googleapis.com.",
+    )
+    fetch_parser.set_defaults(handler=_handle_snapshot_fetch)
+
+    pin_parser = snapshot_subparsers.add_parser(
+        "pin",
+        help="Write manifest format v1 (manifest.json) for ecosystem zips in a directory.",
+    )
+    pin_parser.add_argument(
+        "--dir",
+        required=True,
+        help="Snapshot directory containing ecosystem OSV zip archives.",
+    )
+    pin_parser.add_argument(
+        "--snapshot-date",
+        default=None,
+        help="Explicit UTC snapshot date (YYYY-MM-DD); defaults to current UTC date.",
+    )
+    pin_parser.set_defaults(handler=_handle_snapshot_pin)
+
+    verify_parser = snapshot_subparsers.add_parser(
+        "verify",
+        help="Verify SHA-256 hashes, record counts, and zip safety strictly offline.",
+    )
+    verify_parser.add_argument(
+        "--dir",
+        required=True,
+        help="Pinned snapshot directory containing manifest.json and ecosystem zips.",
+    )
+    verify_parser.set_defaults(handler=_handle_snapshot_verify)
+
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry point returning stable exit codes (0 ok, 2 error)."""
+    """CLI entry point returning stable exit codes (0 ok, 1 integrity failure, 2 error)."""
     parser = build_parser()
     args = parser.parse_args(argv)
     handler = getattr(args, "handler", None)
@@ -118,12 +222,16 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         return handler(args)
+    except SnapshotIntegrityError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INTEGRITY_ERROR
     except (
         OSError,
         UnicodeDecodeError,
         JsonParseError,
         BomValidationError,
         PurlError,
+        SnapshotError,
         RecursionError,
         ValueError,
     ) as exc:
