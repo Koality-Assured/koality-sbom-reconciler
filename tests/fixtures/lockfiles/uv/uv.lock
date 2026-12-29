@@ -1,0 +1,61 @@
+version = 1
+requires-python = ">=3.11"
+
+[[package]]
+name = "demo-uv-app"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "Demo_Pkg" },
+    { name = "NumPy_Synth" },
+    { name = "private-uv-git" },
+]
+
+[package.optional-dependencies]
+extra = [{ name = "opt-synth" }]
+
+[package.dev-dependencies]
+dev = [{ name = "pytest-synth" }]
+
+[[package]]
+name = "Demo_Pkg"
+version = "1.4.0"
+source = { registry = "https://pypi.example.test/simple" }
+sdist = { url = "https://files.example.test/demo_pkg-1.4.0.tar.gz", hash = "sha256:00e97637093405337a9e58faa312f518b9f3dcf25521b5cfb981daa187f533c4", size = 1234 }
+wheels = [
+    { url = "https://files.example.test/demo_pkg-1.4.0-py3-none-any.whl", hash = "sha256:fb748ab7dd665a76ecd62416e7639ea2897e39bdf1861d45c9b2dceb64a63657", size = 5678 },
+]
+
+[[package]]
+name = "NumPy_Synth"
+version = "1.26.4"
+marker = "python_version < '3.12'"
+source = { registry = "https://pypi.example.test/simple" }
+sdist = { hash = "sha256:872007e22c9561d070703c6272e46f733ff9a5d13b9b40e76ae8b942e460fa3a" }
+
+[[package]]
+name = "NumPy_Synth"
+version = "2.1.0"
+marker = "python_version >= '3.12'"
+source = { registry = "https://pypi.example.test/simple" }
+sdist = { hash = "sha256:c0f2ce65d375fca68f95831437defde02351c04621f4470a802dfcc760d82d07" }
+
+[[package]]
+name = "opt-synth"
+version = "0.5.0"
+source = { registry = "https://pypi.example.test/simple" }
+
+[[package]]
+name = "pytest-synth"
+version = "8.0.0"
+source = { registry = "https://pypi.example.test/simple" }
+
+[[package]]
+name = "private-uv-git"
+version = "0.2.0"
+source = { git = "https://fakeuser:SUPER_SECRET_UV_TOKEN@git.example.test/org/private-uv-git.git?token=UV_QUERY_SECRET#0123456" }
+
+[[package]]
+name = "local-helper"
+version = "0.1.0"
+source = { directory = "packages/local-helper" }

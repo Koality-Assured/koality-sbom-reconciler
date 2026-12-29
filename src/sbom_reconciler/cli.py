@@ -20,6 +20,12 @@ from sbom_reconciler.diff import (
     reject_symlink_or_junction,
     write_atomic_text_nofollow,
 )
+from sbom_reconciler.generate import (
+    SUPPORTED_FORMATS,
+    GenerateError,
+    generate_bom_from_image,
+    generate_bom_from_lockfile,
+)
 from sbom_reconciler.json_io import JsonParseError, serialize_json
 from sbom_reconciler.purl import PurlError
 from sbom_reconciler.reconcile import EPOCH_SENTINEL, ReconcileError, reconcile_sbom
@@ -68,6 +74,29 @@ def _handle_sbom_write(args: argparse.Namespace) -> int:
     bom = parse_bom_text(raw)
     canonical = normalize_bom(bom)
     _write_output_text(serialize_json(canonical), args.out)
+    return EXIT_OK
+
+
+def _handle_sbom_generate(args: argparse.Namespace) -> int:
+    """Generate a canonical CycloneDX 1.6 BOM from a lockfile or container image."""
+    if args.out is not None and args.out != "-":
+        out_path = Path(args.out)
+        reject_symlink_or_junction(out_path, "--out")
+        if out_path.exists() and out_path.is_dir():
+            raise GenerateError(f"--out path is a directory: {out_path}")
+
+    if args.lockfile is not None:
+        bom = generate_bom_from_lockfile(args.lockfile, fmt=args.format)
+    else:
+        if args.format != "auto":
+            raise GenerateError("--format cannot be used with --image")
+        bom = generate_bom_from_image(args.image)
+
+    rendered = serialize_json(bom)
+    if args.out is None or args.out == "-":
+        _write_output_text(rendered, None)
+    else:
+        write_atomic_text_nofollow(args.out, rendered, "--out")
     return EXIT_OK
 
 
@@ -202,6 +231,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional output file path, or '-' for stdout.",
     )
     write_parser.set_defaults(handler=_handle_sbom_write)
+
+    generate_parser = sbom_subparsers.add_parser(
+        "generate",
+        help="Generate a deterministic CycloneDX 1.6 JSON SBOM from a lockfile or image.",
+    )
+    gen_source = generate_parser.add_mutually_exclusive_group(required=True)
+    gen_source.add_argument(
+        "--lockfile",
+        default=None,
+        help="Path to lockfile (package-lock.json, uv.lock, poetry.lock, go.sum).",
+    )
+    gen_source.add_argument(
+        "--image",
+        default=None,
+        help="Container image reference for pinned Syft v1.57.0 passthrough (requires Docker).",
+    )
+    generate_parser.add_argument(
+        "--format",
+        choices=("auto", *SUPPORTED_FORMATS),
+        default="auto",
+        help="Lockfile format (default: auto-detect from basename).",
+    )
+    generate_parser.add_argument(
+        "--out",
+        default=None,
+        help="Optional output file path, or '-' for stdout.",
+    )
+    generate_parser.set_defaults(handler=_handle_sbom_generate)
 
     snapshot_parser = subparsers.add_parser(
         "snapshot",
@@ -353,6 +410,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         JsonParseError,
         BomValidationError,
         DiffError,
+        GenerateError,
         PurlError,
         ReconcileError,
         SnapshotError,
