@@ -15,6 +15,7 @@ from sbom_reconciler.cyclonedx import (
 )
 from sbom_reconciler.json_io import JsonParseError, serialize_json
 from sbom_reconciler.purl import PurlError
+from sbom_reconciler.reconcile import EPOCH_SENTINEL, ReconcileError, reconcile_sbom
 from sbom_reconciler.snapshot import (
     SnapshotError,
     SnapshotIntegrityError,
@@ -92,6 +93,21 @@ def _handle_snapshot_verify(args: argparse.Namespace) -> int:
     summary = verify_snapshot(Path(args.dir))
     _write_output_text(serialize_json(summary), None)
     return EXIT_OK
+
+
+def _handle_reconcile(args: argparse.Namespace) -> int:
+    """Reconcile a CycloneDX 1.6 SBOM against a verified pinned OSV snapshot."""
+    try:
+        envelope = reconcile_sbom(
+            args.sbom,
+            args.snapshot,
+            config_path=args.config,
+            ingested_at=args.ingested_at,
+        )
+    except SnapshotIntegrityError as exc:
+        raise ReconcileError(f"Snapshot verification failed: {exc}") from exc
+    _write_output_text(serialize_json(envelope), args.out)
+    return 1 if envelope["findings"] else EXIT_OK
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -208,11 +224,42 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_parser.set_defaults(handler=_handle_snapshot_verify)
 
+    reconcile_parser = subparsers.add_parser(
+        "reconcile",
+        help="Match a CycloneDX 1.6 SBOM against a verified pinned OSV snapshot.",
+    )
+    reconcile_parser.add_argument(
+        "--sbom",
+        required=True,
+        help="Path to CycloneDX 1.6 JSON SBOM file.",
+    )
+    reconcile_parser.add_argument(
+        "--snapshot",
+        required=True,
+        help="Path to pinned OSV snapshot directory containing manifest.json.",
+    )
+    reconcile_parser.add_argument(
+        "--config",
+        default=None,
+        help="Optional path to versioned matcher config JSON (defaults to bundled matcher-config.json).",
+    )
+    reconcile_parser.add_argument(
+        "--out",
+        default=None,
+        help="Optional output file path, or '-' for stdout.",
+    )
+    reconcile_parser.add_argument(
+        "--ingested-at",
+        default=EPOCH_SENTINEL,
+        help=f"RFC 3339 UTC timestamp for findings.timestamps.ingested_at (default: {EPOCH_SENTINEL}).",
+    )
+    reconcile_parser.set_defaults(handler=_handle_reconcile)
+
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """CLI entry point returning stable exit codes (0 ok, 1 integrity failure, 2 error)."""
+    """CLI entry point returning stable exit codes."""
     parser = build_parser()
     args = parser.parse_args(argv)
     handler = getattr(args, "handler", None)
@@ -231,6 +278,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         JsonParseError,
         BomValidationError,
         PurlError,
+        ReconcileError,
         SnapshotError,
         RecursionError,
         ValueError,

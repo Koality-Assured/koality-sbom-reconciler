@@ -1,0 +1,43 @@
+{
+  "alias_deduplication": true,
+  "cvss_v3_thresholds": {
+    "critical": 9.0,
+    "high": 7.0,
+    "low": 0.1,
+    "medium": 4.0
+  },
+  "default_severity": "medium",
+  "ecosystems": {
+    "go": {
+      "enabled": true,
+      "osv_name": "Go",
+      "version_scheme": "semver"
+    },
+    "maven": {
+      "enabled": false,
+      "osv_name": "Maven",
+      "version_scheme": "maven"
+    },
+    "npm": {
+      "enabled": true,
+      "osv_name": "npm",
+      "version_scheme": "semver"
+    },
+    "pypi": {
+      "enabled": true,
+      "osv_name": "PyPI",
+      "version_scheme": "pep440"
+    }
+  },
+  "matcher_config_version": "1.0.0",
+  "prerelease_policy": "osv_spec",
+  "severity_mapping": {
+    "critical": "critical",
+    "high": "high",
+    "info": "info",
+    "informational": "info",
+    "low": "low",
+    "medium": "medium",
+    "moderate": "medium"
+  }
+}

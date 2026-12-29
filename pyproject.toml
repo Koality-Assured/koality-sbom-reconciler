@@ -14,6 +14,7 @@ authors = [
 requires-python = ">=3.11"
 dependencies = [
     "jsonschema>=4.23,<5",
+    "packaging>=24,<27",
 ]
 
 [project.urls]
@@ -38,11 +39,13 @@ path = "src/sbom_reconciler/__init__.py"
 packages = ["src/sbom_reconciler"]
 
 [tool.hatch.build.targets.wheel.force-include]
+"configs/matcher-config.json" = "sbom_reconciler/configs/matcher-config.json"
 "schemas/cyclonedx-1.6-subset.schema.json" = "sbom_reconciler/schemas/cyclonedx-1.6-subset.schema.json"
 "schemas/findings-envelope-v0.schema.json" = "sbom_reconciler/schemas/findings-envelope-v0.schema.json"
 
 [tool.hatch.build.targets.sdist]
 include = [
+    "/configs",
     "/src",
     "/schemas",
     "/tests",
