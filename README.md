@@ -20,9 +20,9 @@
 
 ---
 
-## Status: Slices 0, 2 & 3 Implemented (POC Bar Complete)
+## Status: Slices 0, 2, 3 & 4 Implemented
 
-This repository implements **Slice 0** (`purl` + CycloneDX 1.6 core), **Slice 2** (offline OSV snapshot fetch/pin/verify tooling), and **Slice 3** (deterministic matching engine emitting findings envelope v0) of `koality-sbom-reconciler`:
+This repository implements **Slice 0** (`purl` + CycloneDX 1.6 core), **Slice 2** (offline OSV snapshot fetch/pin/verify tooling), **Slice 3** (deterministic matching engine emitting findings envelope v0), and **Slice 4** (deterministic SBOM diff and offline findings delta) of `koality-sbom-reconciler`:
 
 - **Package-URL (`purl`) parser & canonicalizer** per purl-spec v1.1.1 (ECMA-427):
   - Lowercase `pkg` scheme and package `type`, strict percent-decoding/re-encoding (uppercase hex, `:` unencoded, `@` in npm scopes encoded as `%40`).
@@ -46,10 +46,16 @@ This repository implements **Slice 0** (`purl` + CycloneDX 1.6 core), **Slice 2*
   - Evaluates ecosystem-specific version ranges: strict SemVer 2.0.0 (`npm`, `Go` with optional leading `v` stripped) and PEP 440 via `packaging` (`PyPI`), handling `introduced: "0"`/`"*"`, exclusive `fixed` (`<`), inclusive `last_affected` (`<=`), prerelease boundaries, and exact `affected[].versions[]` lists.
   - Uses a bundled versioned matcher config ([`configs/matcher-config.json`](configs/matcher-config.json), `matcher_config_version: "1.0.0"`, separate from engine version) controlling enabled ecosystems, severity mapping/CVSS v3 thresholds, prerelease policy, and deterministic CVE ↔ GHSA alias deduplication.
   - Emits frozen findings envelope v0 validated against vendored [`schemas/findings-envelope-v0.schema.json`](schemas/findings-envelope-v0.schema.json) (provenance in [`schemas/PROVENANCE.md`](schemas/PROVENANCE.md)) with strict `\A...\Z` checks, additive `ext_sbom_*` fields, deterministic `finding_id`/`evidence_hash`, epoch sentinel `ingested_at` (`1970-01-01T00:00:00Z`), and raw UTF-8 LF stdout.
-- **`sbvr` CLI** with `--version`, `sbvr sbom read/write`, `sbvr snapshot fetch/pin/verify`, and `sbvr reconcile`.
+- **Deterministic SBOM diff & findings delta (`sbvr diff`)**:
+  - Compares two CycloneDX 1.6 SBOMs into canonically sorted `added`, `removed`, and `version_bumped` component lists using `purl`-canonicalized identity (Go module path and Maven casing preserved; npm lowercase and PyPI PEP 503 normalized) with explicit `(ecosystem, name)` property fallback validated through `parse_purl()` when `purl` is absent.
+  - Reports unresolvable components honestly in `components.summary.unmatched_base_count` / `unmatched_target_count` (missing valid `purl` and valid ecosystem fallback, or missing version) and collapsed `(base_purl, version)` duplicates (including qualifier/subpath variants) in `duplicate_base_count` / `duplicate_target_count`.
+  - When `--snapshot <dir>` is supplied, verifies the snapshot once offline and runs the Slice 3 matching engine against both SBOMs using a fixed logical path (`sbom.cdx.json`). `findings_delta` (`introduced`, `resolved`, `unchanged`) correlates findings on `(rule_id, base_package_key)` (without version, qualifiers, or subpath) so still-vulnerable version bumps stay in `unchanged` instead of generating false `resolved`+`introduced` churn; intra-SBOM qualifier/subpath duplicates sharing `(rule_id, base_package_key, version)` collapse to stay aligned with `components`. Note that `findings_delta.summary.unmatched_*_count` reflects Slice 3 matcher eligibility (enabled ecosystems and parseable versions), which can exceed `components.summary.unmatched_*_count` when non-enabled ecosystems (e.g. `cargo`) are present.
+  - Swap symmetry (`--base` ↔ `--target`): `added`↔`removed`, `from_*`↔`to_*`, `introduced`↔`resolved`, `base_*`↔`target_*`, `duplicate_*`, and `unmatched_*` invert strictly without reordering fields or arrays; for a finding persisting across a still-vulnerable version bump, `unchanged` emits the `target`-side Envelope v0 finding while preserving the exact count, `(rule_id, base_package_key)` multiset, and array order.
+  - Rejects symlinks, NTFS junctions, and reparse points across **all ancestor directories and leaf paths** on `--base`, `--target`, `--snapshot`, `--config`, `--out`, snapshot `manifest.json`, and snapshot archives; reads with `O_NOFOLLOW`/`O_BINARY` where available and writes `--out` atomically via temp file + `os.replace`.
+- **`sbvr` CLI** with `--version`, `sbvr sbom read/write`, `sbvr snapshot fetch/pin/verify`, `sbvr reconcile`, and `sbvr diff`.
 - **No LLM calls and no network calls** in the default/offline path.
 
-Slices 1, 4, and 5 (ecosystem lockfile generators, SBOM diff, and release packaging) are **planned and not yet implemented** — see [Roadmap](#roadmap) below.
+Slices 1 and 5 (ecosystem lockfile generators and release packaging) are **planned and not yet implemented** — see [Roadmap](#roadmap) below.
 
 ## Quick Demo (Offline POC)
 
@@ -99,6 +105,12 @@ sbvr reconcile --sbom tests/fixtures/demo_sbom.cdx.json --snapshot tests/fixture
 # Reconcile with explicit matcher config, output file, and UTC ingested_at override
 sbvr reconcile --sbom bom.cdx.json --snapshot ./snapshot --config configs/matcher-config.json --out findings.json --ingested-at 2026-12-28T00:00:00Z
 
+# Diff two CycloneDX 1.6 SBOMs (components only; exits 0 on success, 2 on error)
+sbvr diff --base base.cdx.json --target target.cdx.json --out diff.json
+
+# Diff two SBOMs with offline findings delta against a pinned snapshot
+sbvr diff --base base.cdx.json --target target.cdx.json --snapshot ./snapshot --config configs/matcher-config.json --out diff.json
+
 # Live GCS fetch requires explicit opt-in (--allow-network)
 sbvr snapshot fetch --ecosystems npm,pypi,go,maven --out ./snapshot --allow-network
 ```
@@ -111,6 +123,7 @@ sbvr snapshot fetch --ecosystems npm,pypi,go,maven --out ./snapshot --allow-netw
 | `sbvr snapshot verify` | Snapshot intact | Integrity failure (SHA-256/size/record count mismatch, extra zip, unsafe member) | Usage error or malformed manifest |
 | `sbvr snapshot fetch/pin` | Success | — | Usage error, network disallowed without `--allow-network`, or invalid archive |
 | `sbvr reconcile` | No findings | Findings present | Error (usage, invalid SBOM/config, or missing/tampered snapshot — fails closed) |
+| `sbvr diff` | Success (diff computed, with or without changes) | — | Error (usage, `--config` without `--snapshot`, invalid JSON/SBOM/config, symlink/junction path, missing/tampered snapshot, or I/O error) |
 
 ## Development & Checks
 
@@ -128,7 +141,7 @@ pytest tests
 | Slice 1 | Ecosystem lockfile SBOM generators (`package-lock.json`, `uv.lock`/`poetry.lock`, `go.sum`) and pinned Syft passthrough | Planned |
 | Slice 2 | Offline OSV snapshot fetch/pin/verify tooling with SHA-256 manifest format v1 and synthetic fixtures | **Implemented** |
 | Slice 3 | Deterministic matching engine emitting shared findings envelope v0, versioned `matcher-config.json`, headline offline demo fixture | **Implemented** |
-| Slice 4 | SBOM-to-SBOM diff and findings delta | Planned |
+| Slice 4 | SBOM-to-SBOM diff and offline findings delta (`sbvr diff`), order-independence and golden diff tests | **Implemented** |
 | Slice 5 | Tagged release, published container image, reproducibility harness | Planned |
 
 ## Security

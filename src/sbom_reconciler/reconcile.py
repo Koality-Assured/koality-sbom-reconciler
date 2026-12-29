@@ -186,16 +186,31 @@ def locate_default_matcher_config() -> Path:
     )
 
 
+def load_matcher_config_text(raw_text: str, source: str = "<config>") -> MatcherConfig:
+    """Parse and strictly validate a versioned matcher configuration JSON string."""
+    try:
+        data = strict_json_loads(raw_text)
+    except JsonParseError as exc:
+        raise ReconcileError(f"Failed to load matcher config {source}: {exc}") from exc
+
+    return _validate_matcher_config_data(data)
+
+
 def load_matcher_config(path: Path | str | None = None) -> MatcherConfig:
     """Load and strictly validate a versioned matcher configuration JSON file."""
     cfg_path = locate_default_matcher_config() if path is None else Path(path)
     try:
         raw_text = cfg_path.read_text(encoding="utf-8")
-        data = strict_json_loads(raw_text)
-    except (OSError, UnicodeDecodeError, JsonParseError) as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise ReconcileError(
             f"Failed to load matcher config {cfg_path}: {exc}"
         ) from exc
+
+    return load_matcher_config_text(raw_text, source=str(cfg_path))
+
+
+def _validate_matcher_config_data(data: Any) -> MatcherConfig:
+    """Validate parsed matcher config JSON data."""
 
     if not isinstance(data, dict):
         raise ReconcileError("Matcher config root must be a JSON object")
@@ -943,48 +958,23 @@ def validate_envelope_v0(
     return sorted(errors)
 
 
-def reconcile_sbom(
-    sbom_path: Path | str,
-    snapshot_dir: Path | str,
+def _reconcile_parsed_bom(
+    bom: dict[str, Any],
     *,
-    config_path: Path | str | None = None,
-    ingested_at: str = EPOCH_SENTINEL,
+    norm_sbom_path: str,
+    manifest: dict[str, Any],
+    by_purl: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]],
+    by_name: dict[tuple[str, str], list[tuple[dict[str, Any], dict[str, Any]]]],
+    config: MatcherConfig,
+    normalized_ingested_at: str,
+    out_finding_meta: dict[str, tuple[str, str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Reconcile a CycloneDX 1.6 SBOM against a verified pinned OSV snapshot.
+    """Reconcile an already-parsed BOM against an already-loaded verified OSV index.
 
-    Always verifies the pinned snapshot offline first and fails closed with
-    ``ReconcileError`` on invalid config, invalid SBOM, or tampered snapshot.
+    When ``out_finding_meta`` is supplied, records
+    ``finding_id -> (rule_id, base_package_key, version_raw)`` for downstream
+    diff correlation without altering the emitted Envelope v0 schema.
     """
-    config = load_matcher_config(config_path)
-    normalized_ingested_at = normalize_rfc3339_utc(ingested_at)
-
-    # Always verify the pinned snapshot offline first (fail closed).
-    snapshot_path = Path(snapshot_dir)
-    try:
-        verify_snapshot(snapshot_path)
-    except (SnapshotIntegrityError, SnapshotError, OSError) as exc:
-        raise ReconcileError(f"Snapshot verification failed: {exc}") from exc
-
-    snapshot_root = snapshot_path.resolve()
-    try:
-        manifest = strict_json_loads(
-            (snapshot_root / MANIFEST_FILENAME).read_text(encoding="utf-8")
-        )
-    except (OSError, UnicodeDecodeError, JsonParseError) as exc:
-        raise ReconcileError(
-            f"Failed to read verified snapshot manifest: {exc}"
-        ) from exc
-
-    sbom_file = Path(sbom_path)
-    try:
-        bom_text = sbom_file.read_text(encoding="utf-8")
-        bom = parse_bom_text(bom_text)
-    except (OSError, UnicodeDecodeError, JsonParseError, BomValidationError) as exc:
-        raise ReconcileError(f"Invalid SBOM {sbom_file}: {exc}") from exc
-
-    norm_sbom_path = _normalize_sbom_path(sbom_path)
-    by_purl, by_name = _load_osv_index(snapshot_root, manifest, config)
-
     components = _flatten_components(bom)
     unmatched_count = 0
     findings: list[dict[str, Any]] = []
@@ -1125,6 +1115,17 @@ def reconcile_sbom(
             if finding_id in seen_finding_keys:
                 continue
             seen_finding_keys.add(finding_id)
+            if out_finding_meta is not None:
+                pkg_key = (
+                    resolved.base_purl
+                    if resolved.base_purl is not None
+                    else f"eco:{resolved.ecosystem_slug}/{resolved.normalized_name}"
+                )
+                out_finding_meta[finding_id] = (
+                    primary_id,
+                    pkg_key,
+                    resolved.version_raw,
+                )
 
             finding: dict[str, Any] = {
                 "confidence": resolved.confidence,
@@ -1191,3 +1192,55 @@ def reconcile_sbom(
         )
 
     return envelope
+
+
+def reconcile_sbom(
+    sbom_path: Path | str,
+    snapshot_dir: Path | str,
+    *,
+    config_path: Path | str | None = None,
+    ingested_at: str = EPOCH_SENTINEL,
+) -> dict[str, Any]:
+    """Reconcile a CycloneDX 1.6 SBOM against a verified pinned OSV snapshot.
+
+    Always verifies the pinned snapshot offline first and fails closed with
+    ``ReconcileError`` on invalid config, invalid SBOM, or tampered snapshot.
+    """
+    config = load_matcher_config(config_path)
+    normalized_ingested_at = normalize_rfc3339_utc(ingested_at)
+
+    # Always verify the pinned snapshot offline first (fail closed).
+    snapshot_path = Path(snapshot_dir)
+    try:
+        verify_snapshot(snapshot_path)
+    except (SnapshotIntegrityError, SnapshotError, OSError) as exc:
+        raise ReconcileError(f"Snapshot verification failed: {exc}") from exc
+
+    snapshot_root = snapshot_path.resolve()
+    try:
+        manifest = strict_json_loads(
+            (snapshot_root / MANIFEST_FILENAME).read_text(encoding="utf-8")
+        )
+    except (OSError, UnicodeDecodeError, JsonParseError) as exc:
+        raise ReconcileError(
+            f"Failed to read verified snapshot manifest: {exc}"
+        ) from exc
+
+    sbom_file = Path(sbom_path)
+    try:
+        bom_text = sbom_file.read_text(encoding="utf-8")
+        bom = parse_bom_text(bom_text)
+    except (OSError, UnicodeDecodeError, JsonParseError, BomValidationError) as exc:
+        raise ReconcileError(f"Invalid SBOM {sbom_file}: {exc}") from exc
+
+    norm_sbom_path = _normalize_sbom_path(sbom_path)
+    by_purl, by_name = _load_osv_index(snapshot_root, manifest, config)
+    return _reconcile_parsed_bom(
+        bom,
+        norm_sbom_path=norm_sbom_path,
+        manifest=manifest,
+        by_purl=by_purl,
+        by_name=by_name,
+        config=config,
+        normalized_ingested_at=normalized_ingested_at,
+    )

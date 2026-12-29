@@ -1,0 +1,56 @@
+{
+  "bomFormat": "CycloneDX",
+  "components": [
+    {
+      "name": "lodash-synth",
+      "purl": "pkg:npm/lodash-synth@4.17.20",
+      "type": "library",
+      "version": "4.17.20"
+    },
+    {
+      "group": "@Scope",
+      "name": "Example-Lib",
+      "purl": "pkg:npm/@Scope/Example-Lib@1.2.3",
+      "type": "library",
+      "version": "1.2.3"
+    },
+    {
+      "name": "Demo_Pkg",
+      "purl": "pkg:pypi/Demo_Pkg@1.4.0",
+      "type": "library",
+      "version": "1.4.0"
+    },
+    {
+      "name": "requests-synth",
+      "purl": "pkg:pypi/requests-synth@2.32.0",
+      "type": "library",
+      "version": "2.32.0"
+    },
+    {
+      "name": "github.com/example/synthmod",
+      "purl": "pkg:golang/github.com/example/synthmod@v1.4.1",
+      "type": "library",
+      "version": "v1.4.1"
+    },
+    {
+      "name": "clean-synth",
+      "purl": "pkg:npm/clean-synth@1.0.0",
+      "type": "library",
+      "version": "1.0.0"
+    },
+    {
+      "name": "mystery-unmatched-base",
+      "type": "library",
+      "version": "0.1.0"
+    }
+  ],
+  "metadata": {
+    "component": {
+      "name": "diff-demo-app",
+      "type": "application",
+      "version": "1.0.0"
+    }
+  },
+  "specVersion": "1.6",
+  "version": 1
+}

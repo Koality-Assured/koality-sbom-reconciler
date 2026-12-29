@@ -13,6 +13,13 @@ from sbom_reconciler.cyclonedx import (
     normalize_bom,
     parse_bom_text,
 )
+from sbom_reconciler.diff import (
+    DiffError,
+    diff_sbom_texts,
+    read_regular_text_nofollow,
+    reject_symlink_or_junction,
+    write_atomic_text_nofollow,
+)
 from sbom_reconciler.json_io import JsonParseError, serialize_json
 from sbom_reconciler.purl import PurlError
 from sbom_reconciler.reconcile import EPOCH_SENTINEL, ReconcileError, reconcile_sbom
@@ -108,6 +115,43 @@ def _handle_reconcile(args: argparse.Namespace) -> int:
         raise ReconcileError(f"Snapshot verification failed: {exc}") from exc
     _write_output_text(serialize_json(envelope), args.out)
     return 1 if envelope["findings"] else EXIT_OK
+
+
+def _handle_diff(args: argparse.Namespace) -> int:
+    """Diff two CycloneDX 1.6 SBOMs with optional offline findings delta."""
+    if args.base == "-" and args.target == "-":
+        raise DiffError("Cannot read both --base and --target from stdin ('-')")
+    if args.config is not None and args.snapshot is None:
+        raise DiffError("--config requires --snapshot")
+
+    if args.out is not None and args.out != "-":
+        out_path = Path(args.out)
+        reject_symlink_or_junction(out_path, "--out")
+        if out_path.exists() and out_path.is_dir():
+            raise DiffError(f"--out path is a directory: {out_path}")
+
+    if args.base == "-":
+        base_text = _read_input_text("-")
+    else:
+        base_text = read_regular_text_nofollow(args.base, "--base")
+
+    if args.target == "-":
+        target_text = _read_input_text("-")
+    else:
+        target_text = read_regular_text_nofollow(args.target, "--target")
+
+    result = diff_sbom_texts(
+        base_text,
+        target_text,
+        snapshot_dir=args.snapshot,
+        config_path=args.config,
+    )
+    rendered = serialize_json(result)
+    if args.out is None or args.out == "-":
+        _write_output_text(rendered, None)
+    else:
+        write_atomic_text_nofollow(args.out, rendered, "--out")
+    return EXIT_OK
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -255,6 +299,37 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reconcile_parser.set_defaults(handler=_handle_reconcile)
 
+    diff_parser = subparsers.add_parser(
+        "diff",
+        help="Diff two CycloneDX 1.6 SBOMs and optionally emit an offline findings delta.",
+    )
+    diff_parser.add_argument(
+        "--base",
+        required=True,
+        help="Path to base CycloneDX 1.6 JSON SBOM file, or '-' for stdin.",
+    )
+    diff_parser.add_argument(
+        "--target",
+        required=True,
+        help="Path to target CycloneDX 1.6 JSON SBOM file, or '-' for stdin.",
+    )
+    diff_parser.add_argument(
+        "--snapshot",
+        default=None,
+        help="Optional path to pinned OSV snapshot directory for offline findings delta.",
+    )
+    diff_parser.add_argument(
+        "--config",
+        default=None,
+        help="Optional path to versioned matcher config JSON (requires --snapshot).",
+    )
+    diff_parser.add_argument(
+        "--out",
+        default=None,
+        help="Optional output file path, or '-' for stdout.",
+    )
+    diff_parser.set_defaults(handler=_handle_diff)
+
     return parser
 
 
@@ -277,6 +352,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         UnicodeDecodeError,
         JsonParseError,
         BomValidationError,
+        DiffError,
         PurlError,
         ReconcileError,
         SnapshotError,

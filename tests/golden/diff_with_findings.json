@@ -1,0 +1,243 @@
+{
+  "components": {
+    "added": [
+      {
+        "ecosystem": "go",
+        "id": "pkg:golang/github.com/Example/SynthMod",
+        "match_source": "purl",
+        "name": "github.com/Example/SynthMod",
+        "purl": "pkg:golang/github.com/Example/SynthMod@v1.4.1",
+        "version": "v1.4.1"
+      },
+      {
+        "ecosystem": "go",
+        "id": "pkg:golang/golang.org/x/synthnet",
+        "match_source": "purl",
+        "name": "golang.org/x/synthnet",
+        "purl": "pkg:golang/golang.org/x/synthnet@v0.24.0",
+        "version": "v0.24.0"
+      },
+      {
+        "ecosystem": "npm",
+        "id": "pkg:npm/fallback-added",
+        "match_source": "ecosystem_name",
+        "name": "fallback-added",
+        "purl": null,
+        "version": "2.0.0"
+      }
+    ],
+    "removed": [
+      {
+        "ecosystem": "pypi",
+        "id": "pkg:pypi/demo-pkg",
+        "match_source": "purl",
+        "name": "demo-pkg",
+        "purl": "pkg:pypi/demo-pkg@1.4.0",
+        "version": "1.4.0"
+      }
+    ],
+    "summary": {
+      "added_count": 3,
+      "base_component_count": 7,
+      "duplicate_base_count": 0,
+      "duplicate_target_count": 0,
+      "removed_count": 1,
+      "target_component_count": 10,
+      "unchanged_count": 3,
+      "unmatched_base_count": 1,
+      "unmatched_target_count": 2,
+      "version_bumped_count": 2
+    },
+    "version_bumped": [
+      {
+        "ecosystem": "npm",
+        "from_purl": "pkg:npm/%40scope/example-lib@1.2.3",
+        "from_version": "1.2.3",
+        "id": "pkg:npm/%40scope/example-lib",
+        "match_source": "purl",
+        "name": "@scope/example-lib",
+        "to_purl": "pkg:npm/%40scope/example-lib@1.2.4",
+        "to_version": "1.2.4"
+      },
+      {
+        "ecosystem": "npm",
+        "from_purl": "pkg:npm/clean-synth@1.0.0",
+        "from_version": "1.0.0",
+        "id": "pkg:npm/clean-synth",
+        "match_source": "purl",
+        "name": "clean-synth",
+        "to_purl": "pkg:npm/clean-synth@1.1.0",
+        "to_version": "1.1.0"
+      }
+    ]
+  },
+  "diff_version": "1",
+  "engine": {
+    "name": "koality-sbom-reconciler",
+    "version": "0.1.0"
+  },
+  "findings_delta": {
+    "introduced": [
+      {
+        "confidence": "high",
+        "envelope_version": "0",
+        "evidence_hash": "44007dc5a236d75094630285e59fda4226c926df7d5ce44c9e0bbe7ba337fc81",
+        "ext_sbom_aliases": [
+          "OSV-SYNTH-GO-0002"
+        ],
+        "ext_sbom_component": "golang.org/x/synthnet@v0.24.0",
+        "ext_sbom_fixed_version": "0.25.0",
+        "ext_sbom_purl": "pkg:golang/golang.org/x/synthnet@v0.24.0",
+        "finding_id": "6c017d81389608b665e74ffd24e206be632ca8bde98b9145f414a6efc028bf36",
+        "location": {
+          "path": "sbom.cdx.json",
+          "purl": "pkg:golang/golang.org/x/synthnet@v0.24.0"
+        },
+        "message": "Synthetic boundary test record for golang.org/x/synthnet",
+        "rule_id": "GHSA-synth-go02-0002",
+        "rule_version": "2026-12-28T00:00:00Z",
+        "scanner": {
+          "dialect_version": "1",
+          "name": "koality-sbom-reconciler",
+          "output_dialect": "osv-snapshot",
+          "version": "0.1.0"
+        },
+        "severity": "medium",
+        "timestamps": {
+          "ingested_at": "1970-01-01T00:00:00Z"
+        }
+      }
+    ],
+    "matcher_config_version": "1.0.0",
+    "resolved": [
+      {
+        "confidence": "high",
+        "envelope_version": "0",
+        "evidence_hash": "ed0d439aaf4f324dac664b4f12703df7f962df3bddbccd096921a814d12add97",
+        "ext_sbom_aliases": [
+          "OSV-SYNTH-NPM-0002"
+        ],
+        "ext_sbom_component": "@scope/example-lib@1.2.3",
+        "ext_sbom_fixed_version": "1.2.4",
+        "ext_sbom_purl": "pkg:npm/%40scope/example-lib@1.2.3",
+        "finding_id": "fd72d8709f3101f352c81192de8923d6919baf5d2f0bb62a124e280a503c2322",
+        "location": {
+          "path": "sbom.cdx.json",
+          "purl": "pkg:npm/%40scope/example-lib@1.2.3"
+        },
+        "message": "Synthetic scoped package issue in @scope/example-lib",
+        "rule_id": "GHSA-synth-npm2-0002",
+        "rule_version": "2026-12-28T00:00:00Z",
+        "scanner": {
+          "dialect_version": "1",
+          "name": "koality-sbom-reconciler",
+          "output_dialect": "osv-snapshot",
+          "version": "0.1.0"
+        },
+        "severity": "medium",
+        "timestamps": {
+          "ingested_at": "1970-01-01T00:00:00Z"
+        }
+      },
+      {
+        "confidence": "high",
+        "envelope_version": "0",
+        "evidence_hash": "8cffe2dd4d5b5827d8a37545d92955a4ea28c92d223b79660e9f7b206315cda3",
+        "ext_sbom_aliases": [
+          "OSV-SYNTH-PYPI-0002"
+        ],
+        "ext_sbom_component": "demo-pkg@1.4.0",
+        "ext_sbom_fixed_version": "1.5.0",
+        "ext_sbom_purl": "pkg:pypi/demo-pkg@1.4.0",
+        "finding_id": "68822ecaeb43778348a965d8070cc59296b73ed2914257cab07c1555eb40ea18",
+        "location": {
+          "path": "sbom.cdx.json",
+          "purl": "pkg:pypi/demo-pkg@1.4.0"
+        },
+        "message": "Synthetic PEP 503 normalization test record for demo_pkg",
+        "rule_id": "GHSA-synth-pypi-0002",
+        "rule_version": "2026-12-28T00:00:00Z",
+        "scanner": {
+          "dialect_version": "1",
+          "name": "koality-sbom-reconciler",
+          "output_dialect": "osv-snapshot",
+          "version": "0.1.0"
+        },
+        "severity": "medium",
+        "timestamps": {
+          "ingested_at": "1970-01-01T00:00:00Z"
+        }
+      }
+    ],
+    "snapshot_date": "2026-12-28",
+    "snapshot_id": "af004248a12ab26047d5b66041b878ab165b8d90cc1729fab59b97c3e65569b6",
+    "summary": {
+      "introduced_count": 1,
+      "resolved_count": 2,
+      "unchanged_count": 2,
+      "unmatched_base_count": 1,
+      "unmatched_target_count": 2
+    },
+    "unchanged": [
+      {
+        "confidence": "high",
+        "envelope_version": "0",
+        "evidence_hash": "e6a190393001c14a8e5f2a3420b9f0b498e577e25af5489727b9a68b1009b7d3",
+        "ext_sbom_aliases": [
+          "OSV-SYNTH-GO-0001"
+        ],
+        "ext_sbom_component": "github.com/example/synthmod@v1.4.1",
+        "ext_sbom_fixed_version": "1.4.2",
+        "ext_sbom_purl": "pkg:golang/github.com/example/synthmod@v1.4.1",
+        "finding_id": "c8bcf49f94763eee9edf66f977df135966db8505de527cf2d98787defdce98b4",
+        "location": {
+          "path": "sbom.cdx.json",
+          "purl": "pkg:golang/github.com/example/synthmod@v1.4.1"
+        },
+        "message": "Synthetic module test record for github.com/example/synthmod",
+        "rule_id": "GHSA-synth-go01-0001",
+        "rule_version": "2026-12-28T00:00:00Z",
+        "scanner": {
+          "dialect_version": "1",
+          "name": "koality-sbom-reconciler",
+          "output_dialect": "osv-snapshot",
+          "version": "0.1.0"
+        },
+        "severity": "medium",
+        "timestamps": {
+          "ingested_at": "1970-01-01T00:00:00Z"
+        }
+      },
+      {
+        "confidence": "high",
+        "envelope_version": "0",
+        "evidence_hash": "c161b0a6845eddb6b4b6ada161d75060b56124a8f5e4cc265b7ad6695a032b8e",
+        "ext_sbom_aliases": [
+          "OSV-SYNTH-NPM-0001"
+        ],
+        "ext_sbom_component": "lodash-synth@4.17.20",
+        "ext_sbom_fixed_version": "4.17.21",
+        "ext_sbom_purl": "pkg:npm/lodash-synth@4.17.20",
+        "finding_id": "a5318840533a515f4eee6b48cab7807cdd2119d1e7a8c41882c8e6bd8dade6fa",
+        "location": {
+          "path": "sbom.cdx.json",
+          "purl": "pkg:npm/lodash-synth@4.17.20"
+        },
+        "message": "Synthetic prototype pollution test record for lodash-synth",
+        "rule_id": "GHSA-synth-npm1-0001",
+        "rule_version": "2026-12-28T00:00:00Z",
+        "scanner": {
+          "dialect_version": "1",
+          "name": "koality-sbom-reconciler",
+          "output_dialect": "osv-snapshot",
+          "version": "0.1.0"
+        },
+        "severity": "critical",
+        "severity_raw": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "timestamps": {
+          "ingested_at": "1970-01-01T00:00:00Z"
+        }
+      }
+    ]
+  }
+}
