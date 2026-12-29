@@ -111,7 +111,7 @@ def strict_json_loads(text: str, *, max_depth: int = MAX_JSON_DEPTH) -> Any:
         )
     except JsonParseError:
         raise
-    except (json.JSONDecodeError, RecursionError, TypeError) as exc:
+    except (json.JSONDecodeError, RecursionError, TypeError, ValueError) as exc:
         raise JsonParseError(f"Invalid JSON input: {exc}") from exc
     _reject_lone_surrogates(parsed)
     return parsed

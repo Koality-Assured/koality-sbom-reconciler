@@ -186,16 +186,31 @@ def locate_default_matcher_config() -> Path:
     )
 
 
+def load_matcher_config_text(raw_text: str, source: str = "<config>") -> MatcherConfig:
+    """Parse and strictly validate a versioned matcher configuration JSON string."""
+    try:
+        data = strict_json_loads(raw_text)
+    except JsonParseError as exc:
+        raise ReconcileError(f"Failed to load matcher config {source}: {exc}") from exc
+
+    return _validate_matcher_config_data(data)
+
+
 def load_matcher_config(path: Path | str | None = None) -> MatcherConfig:
     """Load and strictly validate a versioned matcher configuration JSON file."""
     cfg_path = locate_default_matcher_config() if path is None else Path(path)
     try:
         raw_text = cfg_path.read_text(encoding="utf-8")
-        data = strict_json_loads(raw_text)
-    except (OSError, UnicodeDecodeError, JsonParseError) as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         raise ReconcileError(
             f"Failed to load matcher config {cfg_path}: {exc}"
         ) from exc
+
+    return load_matcher_config_text(raw_text, source=str(cfg_path))
+
+
+def _validate_matcher_config_data(data: Any) -> MatcherConfig:
+    """Validate parsed matcher config JSON data."""
 
     if not isinstance(data, dict):
         raise ReconcileError("Matcher config root must be a JSON object")
@@ -952,8 +967,14 @@ def _reconcile_parsed_bom(
     by_name: dict[tuple[str, str], list[tuple[dict[str, Any], dict[str, Any]]]],
     config: MatcherConfig,
     normalized_ingested_at: str,
+    out_finding_meta: dict[str, tuple[str, str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Reconcile an already-parsed BOM against an already-loaded verified OSV index."""
+    """Reconcile an already-parsed BOM against an already-loaded verified OSV index.
+
+    When ``out_finding_meta`` is supplied, records
+    ``finding_id -> (rule_id, base_package_key, version_raw)`` for downstream
+    diff correlation without altering the emitted Envelope v0 schema.
+    """
     components = _flatten_components(bom)
     unmatched_count = 0
     findings: list[dict[str, Any]] = []
@@ -1094,6 +1115,17 @@ def _reconcile_parsed_bom(
             if finding_id in seen_finding_keys:
                 continue
             seen_finding_keys.add(finding_id)
+            if out_finding_meta is not None:
+                pkg_key = (
+                    resolved.base_purl
+                    if resolved.base_purl is not None
+                    else f"eco:{resolved.ecosystem_slug}/{resolved.normalized_name}"
+                )
+                out_finding_meta[finding_id] = (
+                    primary_id,
+                    pkg_key,
+                    resolved.version_raw,
+                )
 
             finding: dict[str, Any] = {
                 "confidence": resolved.confidence,

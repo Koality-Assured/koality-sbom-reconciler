@@ -16,7 +16,9 @@ from sbom_reconciler.cyclonedx import (
 from sbom_reconciler.diff import (
     DiffError,
     diff_sbom_texts,
+    read_regular_text_nofollow,
     reject_symlink_or_junction,
+    write_atomic_text_nofollow,
 )
 from sbom_reconciler.json_io import JsonParseError, serialize_json
 from sbom_reconciler.purl import PurlError
@@ -122,22 +124,33 @@ def _handle_diff(args: argparse.Namespace) -> int:
     if args.config is not None and args.snapshot is None:
         raise DiffError("--config requires --snapshot")
 
-    if args.base != "-":
-        reject_symlink_or_junction(Path(args.base), "--base")
-    if args.target != "-":
-        reject_symlink_or_junction(Path(args.target), "--target")
     if args.out is not None and args.out != "-":
-        reject_symlink_or_junction(Path(args.out), "--out")
+        out_path = Path(args.out)
+        reject_symlink_or_junction(out_path, "--out")
+        if out_path.exists() and out_path.is_dir():
+            raise DiffError(f"--out path is a directory: {out_path}")
 
-    base_text = _read_input_text(args.base)
-    target_text = _read_input_text(args.target)
+    if args.base == "-":
+        base_text = _read_input_text("-")
+    else:
+        base_text = read_regular_text_nofollow(args.base, "--base")
+
+    if args.target == "-":
+        target_text = _read_input_text("-")
+    else:
+        target_text = read_regular_text_nofollow(args.target, "--target")
+
     result = diff_sbom_texts(
         base_text,
         target_text,
         snapshot_dir=args.snapshot,
         config_path=args.config,
     )
-    _write_output_text(serialize_json(result), args.out)
+    rendered = serialize_json(result)
+    if args.out is None or args.out == "-":
+        _write_output_text(rendered, None)
+    else:
+        write_atomic_text_nofollow(args.out, rendered, "--out")
     return EXIT_OK
 
 

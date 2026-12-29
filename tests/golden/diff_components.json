@@ -39,6 +39,8 @@
     "summary": {
       "added_count": 3,
       "base_component_count": 7,
+      "duplicate_base_count": 0,
+      "duplicate_target_count": 0,
       "removed_count": 1,
       "target_component_count": 10,
       "unchanged_count": 3,

@@ -39,6 +39,8 @@
     "summary": {
       "added_count": 3,
       "base_component_count": 7,
+      "duplicate_base_count": 0,
+      "duplicate_target_count": 0,
       "removed_count": 1,
       "target_component_count": 10,
       "unchanged_count": 3,
@@ -111,20 +113,20 @@
       {
         "confidence": "high",
         "envelope_version": "0",
-        "evidence_hash": "8cffe2dd4d5b5827d8a37545d92955a4ea28c92d223b79660e9f7b206315cda3",
+        "evidence_hash": "ed0d439aaf4f324dac664b4f12703df7f962df3bddbccd096921a814d12add97",
         "ext_sbom_aliases": [
-          "OSV-SYNTH-PYPI-0002"
+          "OSV-SYNTH-NPM-0002"
         ],
-        "ext_sbom_component": "demo-pkg@1.4.0",
-        "ext_sbom_fixed_version": "1.5.0",
-        "ext_sbom_purl": "pkg:pypi/demo-pkg@1.4.0",
-        "finding_id": "68822ecaeb43778348a965d8070cc59296b73ed2914257cab07c1555eb40ea18",
+        "ext_sbom_component": "@scope/example-lib@1.2.3",
+        "ext_sbom_fixed_version": "1.2.4",
+        "ext_sbom_purl": "pkg:npm/%40scope/example-lib@1.2.3",
+        "finding_id": "fd72d8709f3101f352c81192de8923d6919baf5d2f0bb62a124e280a503c2322",
         "location": {
           "path": "sbom.cdx.json",
-          "purl": "pkg:pypi/demo-pkg@1.4.0"
+          "purl": "pkg:npm/%40scope/example-lib@1.2.3"
         },
-        "message": "Synthetic PEP 503 normalization test record for demo_pkg",
-        "rule_id": "GHSA-synth-pypi-0002",
+        "message": "Synthetic scoped package issue in @scope/example-lib",
+        "rule_id": "GHSA-synth-npm2-0002",
         "rule_version": "2026-12-28T00:00:00Z",
         "scanner": {
           "dialect_version": "1",
@@ -140,20 +142,20 @@
       {
         "confidence": "high",
         "envelope_version": "0",
-        "evidence_hash": "ed0d439aaf4f324dac664b4f12703df7f962df3bddbccd096921a814d12add97",
+        "evidence_hash": "8cffe2dd4d5b5827d8a37545d92955a4ea28c92d223b79660e9f7b206315cda3",
         "ext_sbom_aliases": [
-          "OSV-SYNTH-NPM-0002"
+          "OSV-SYNTH-PYPI-0002"
         ],
-        "ext_sbom_component": "@scope/example-lib@1.2.3",
-        "ext_sbom_fixed_version": "1.2.4",
-        "ext_sbom_purl": "pkg:npm/%40scope/example-lib@1.2.3",
-        "finding_id": "fd72d8709f3101f352c81192de8923d6919baf5d2f0bb62a124e280a503c2322",
+        "ext_sbom_component": "demo-pkg@1.4.0",
+        "ext_sbom_fixed_version": "1.5.0",
+        "ext_sbom_purl": "pkg:pypi/demo-pkg@1.4.0",
+        "finding_id": "68822ecaeb43778348a965d8070cc59296b73ed2914257cab07c1555eb40ea18",
         "location": {
           "path": "sbom.cdx.json",
-          "purl": "pkg:npm/%40scope/example-lib@1.2.3"
+          "purl": "pkg:pypi/demo-pkg@1.4.0"
         },
-        "message": "Synthetic scoped package issue in @scope/example-lib",
-        "rule_id": "GHSA-synth-npm2-0002",
+        "message": "Synthetic PEP 503 normalization test record for demo_pkg",
+        "rule_id": "GHSA-synth-pypi-0002",
         "rule_version": "2026-12-28T00:00:00Z",
         "scanner": {
           "dialect_version": "1",
@@ -180,6 +182,35 @@
       {
         "confidence": "high",
         "envelope_version": "0",
+        "evidence_hash": "e6a190393001c14a8e5f2a3420b9f0b498e577e25af5489727b9a68b1009b7d3",
+        "ext_sbom_aliases": [
+          "OSV-SYNTH-GO-0001"
+        ],
+        "ext_sbom_component": "github.com/example/synthmod@v1.4.1",
+        "ext_sbom_fixed_version": "1.4.2",
+        "ext_sbom_purl": "pkg:golang/github.com/example/synthmod@v1.4.1",
+        "finding_id": "c8bcf49f94763eee9edf66f977df135966db8505de527cf2d98787defdce98b4",
+        "location": {
+          "path": "sbom.cdx.json",
+          "purl": "pkg:golang/github.com/example/synthmod@v1.4.1"
+        },
+        "message": "Synthetic module test record for github.com/example/synthmod",
+        "rule_id": "GHSA-synth-go01-0001",
+        "rule_version": "2026-12-28T00:00:00Z",
+        "scanner": {
+          "dialect_version": "1",
+          "name": "koality-sbom-reconciler",
+          "output_dialect": "osv-snapshot",
+          "version": "0.1.0"
+        },
+        "severity": "medium",
+        "timestamps": {
+          "ingested_at": "1970-01-01T00:00:00Z"
+        }
+      },
+      {
+        "confidence": "high",
+        "envelope_version": "0",
         "evidence_hash": "c161b0a6845eddb6b4b6ada161d75060b56124a8f5e4cc265b7ad6695a032b8e",
         "ext_sbom_aliases": [
           "OSV-SYNTH-NPM-0001"
@@ -203,35 +234,6 @@
         },
         "severity": "critical",
         "severity_raw": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
-        "timestamps": {
-          "ingested_at": "1970-01-01T00:00:00Z"
-        }
-      },
-      {
-        "confidence": "high",
-        "envelope_version": "0",
-        "evidence_hash": "e6a190393001c14a8e5f2a3420b9f0b498e577e25af5489727b9a68b1009b7d3",
-        "ext_sbom_aliases": [
-          "OSV-SYNTH-GO-0001"
-        ],
-        "ext_sbom_component": "github.com/example/synthmod@v1.4.1",
-        "ext_sbom_fixed_version": "1.4.2",
-        "ext_sbom_purl": "pkg:golang/github.com/example/synthmod@v1.4.1",
-        "finding_id": "c8bcf49f94763eee9edf66f977df135966db8505de527cf2d98787defdce98b4",
-        "location": {
-          "path": "sbom.cdx.json",
-          "purl": "pkg:golang/github.com/example/synthmod@v1.4.1"
-        },
-        "message": "Synthetic module test record for github.com/example/synthmod",
-        "rule_id": "GHSA-synth-go01-0001",
-        "rule_version": "2026-12-28T00:00:00Z",
-        "scanner": {
-          "dialect_version": "1",
-          "name": "koality-sbom-reconciler",
-          "output_dialect": "osv-snapshot",
-          "version": "0.1.0"
-        },
-        "severity": "medium",
         "timestamps": {
           "ingested_at": "1970-01-01T00:00:00Z"
         }

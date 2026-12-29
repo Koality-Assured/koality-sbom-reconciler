@@ -21,12 +21,14 @@ from sbom_reconciler.diff import (
     DIFF_LOGICAL_PATH,
     DIFF_VERSION,
     DiffError,
+    _fallback_component_identity,
     diff_boms,
+    diff_sbom_texts,
     diff_sboms,
     is_reparse_point_or_symlink,
     reject_symlink_or_junction,
 )
-from sbom_reconciler.json_io import serialize_json
+from sbom_reconciler.json_io import JsonParseError, serialize_json, strict_json_loads
 from sbom_reconciler.reconcile import EPOCH_SENTINEL, validate_envelope_v0
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -94,6 +96,8 @@ def _invert_expected_diff(forward: dict[str, Any]) -> dict[str, Any]:
             "summary": {
                 "added_count": fwd_sum["removed_count"],
                 "base_component_count": fwd_sum["target_component_count"],
+                "duplicate_base_count": fwd_sum["duplicate_target_count"],
+                "duplicate_target_count": fwd_sum["duplicate_base_count"],
                 "removed_count": fwd_sum["added_count"],
                 "target_component_count": fwd_sum["base_component_count"],
                 "unchanged_count": fwd_sum["unchanged_count"],
@@ -446,6 +450,163 @@ def test_multiversion_and_nested_components_and_dedup() -> None:
     assert [i["version"] for i in res["removed"]] == ["1.0.0", "1.1.0"]
     assert [i["version"] for i in res["added"]] == ["2.0.0"]
     assert res["summary"]["unchanged_count"] == 2  # parent + deduped dup-lib
+    assert res["summary"]["duplicate_base_count"] == 1
+    assert res["summary"]["duplicate_target_count"] == 0
+
+
+def test_still_vulnerable_version_bump_stays_unchanged(tmp_path: Path) -> None:
+    base_path = _write_bom(
+        tmp_path / "base_41719.cdx.json",
+        [
+            {
+                "type": "library",
+                "name": "lodash-synth",
+                "purl": "pkg:npm/lodash-synth@4.17.19",
+                "version": "4.17.19",
+            }
+        ],
+    )
+    target_path = _write_bom(
+        tmp_path / "target_41720.cdx.json",
+        [
+            {
+                "type": "library",
+                "name": "lodash-synth",
+                "purl": "pkg:npm/lodash-synth@4.17.20",
+                "version": "4.17.20",
+            }
+        ],
+    )
+
+    fwd = diff_sboms(base_path, target_path, snapshot_dir=OSV_SNAPSHOT)
+    assert fwd["components"]["summary"]["version_bumped_count"] == 1
+    delta = fwd["findings_delta"]
+    assert delta["summary"]["introduced_count"] == 0
+    assert delta["summary"]["resolved_count"] == 0
+    assert delta["summary"]["unchanged_count"] == 1
+    assert delta["unchanged"][0]["rule_id"] == "GHSA-synth-npm1-0001"
+    assert delta["unchanged"][0]["ext_sbom_purl"] == "pkg:npm/lodash-synth@4.17.20"
+
+    rev = diff_sboms(target_path, base_path, snapshot_dir=OSV_SNAPSHOT)
+    rev_delta = rev["findings_delta"]
+    assert rev_delta["summary"]["introduced_count"] == 0
+    assert rev_delta["summary"]["resolved_count"] == 0
+    assert rev_delta["summary"]["unchanged_count"] == 1
+    assert rev_delta["unchanged"][0]["rule_id"] == "GHSA-synth-npm1-0001"
+    assert rev_delta["unchanged"][0]["ext_sbom_purl"] == "pkg:npm/lodash-synth@4.17.19"
+
+
+def test_qualifier_and_subpath_alignment(tmp_path: Path) -> None:
+    base_path = _write_bom(
+        tmp_path / "qual_base.cdx.json",
+        [
+            {
+                "type": "library",
+                "name": "lodash-synth",
+                "purl": "pkg:npm/lodash-synth@4.17.20?arch=amd64",
+                "version": "4.17.20",
+            },
+            {
+                "type": "library",
+                "name": "lodash-synth",
+                "purl": "pkg:npm/lodash-synth@4.17.20?arch=arm64",
+                "version": "4.17.20",
+            },
+            {
+                "type": "library",
+                "name": "github.com/example/synthmod",
+                "purl": "pkg:golang/github.com/example/synthmod@v1.4.1#sub/a",
+                "version": "v1.4.1",
+            },
+        ],
+    )
+    target_path = _write_bom(
+        tmp_path / "qual_target.cdx.json",
+        [
+            {
+                "type": "library",
+                "name": "lodash-synth",
+                "purl": "pkg:npm/lodash-synth@4.17.20?arch=amd64",
+                "version": "4.17.20",
+            },
+            {
+                "type": "library",
+                "name": "github.com/example/synthmod",
+                "purl": "pkg:golang/github.com/example/synthmod@v1.4.1#sub/b",
+                "version": "v1.4.1",
+            },
+        ],
+    )
+
+    res = diff_sboms(base_path, target_path, snapshot_dir=OSV_SNAPSHOT)
+    assert res["components"]["added"] == []
+    assert res["components"]["removed"] == []
+    assert res["components"]["summary"]["unchanged_count"] == 2
+    assert res["components"]["summary"]["duplicate_base_count"] == 1
+    assert res["components"]["summary"]["duplicate_target_count"] == 0
+
+    delta = res["findings_delta"]
+    assert delta["summary"]["introduced_count"] == 0
+    assert delta["summary"]["resolved_count"] == 0
+    assert delta["summary"]["unchanged_count"] == 2
+
+
+def test_fallback_component_identity_strict_purl_validation() -> None:
+    # Valid npm @scope/name split when group is absent
+    assert _fallback_component_identity("npm", None, "@Scope/Example-Lib") == (
+        "pkg:npm/%40scope/example-lib",
+        "@scope/example-lib",
+    )
+    # Valid Go preserves casing
+    assert _fallback_component_identity("go", "github.com/Example", "Mod") == (
+        "pkg:golang/github.com/Example/Mod",
+        "github.com/Example/Mod",
+    )
+    # Valid PyPI PEP 503
+    assert _fallback_component_identity("pypi", None, "Demo_Pkg") == (
+        "pkg:pypi/demo-pkg",
+        "demo-pkg",
+    )
+
+    # Rejected invalid fallback cases (all return None -> counted as unmatched)
+    invalid_cases = [
+        ("npm", "@a/b", "pkg"),  # multi-segment npm scope
+        ("npm", "@scope", "a/b"),  # slash in npm name
+        ("npm", None, "@"),  # bare @
+        ("npm", None, "@scope"),  # scope without /name
+        ("npm", None, "@a/b/c"),  # multi-segment in name
+        ("npm", None, "foo\x00bar"),  # control char
+        ("npm", "bad\ngroup", "pkg"),  # control char in group
+        ("maven", None, "artifact"),  # missing group
+        ("maven", "com/bad", "artifact"),  # embedded / in group
+        ("maven", "com.example", "art/bad"),  # embedded / in artifact
+        ("go", None, "github.com//mod"),  # empty segment
+        ("go", None, "/mod"),  # leading slash / empty segment
+        ("go", None, "mod/"),  # trailing slash / empty segment
+        ("go", None, "github.com\\mod"),  # backslash
+        ("pypi", "ns", "pkg"),  # PyPI namespace disallowed
+        ("pypi", None, "bad name with spaces"),  # invalid PEP 503
+        ("pypi", None, "a/b"),  # slash in PyPI name
+        ("unknown", None, "pkg"),  # unsupported ecosystem
+    ]
+    for eco, grp, name in invalid_cases:
+        assert _fallback_component_identity(eco, grp, name) is None, (eco, grp, name)
+
+    # Slash inside name (including traversal fragment) is rejected outright
+    assert _fallback_component_identity("npm", None, "foo@9.9.9?arch=bad#../x") is None
+
+    # Delimiter injection without '/' must be percent-encoded rather than parsed as qualifier/version/subpath
+    res = _fallback_component_identity("npm", None, "foo@9.9.9?arch=bad#frag")
+    assert res is not None
+    assert res[0] == "pkg:npm/foo%409.9.9%3Farch%3Dbad%23frag"
+
+
+def test_huge_int_wrapped_as_json_parse_and_diff_error() -> None:
+    huge = '{"version":' + ("1" * 5000) + "}"
+    with pytest.raises(JsonParseError):
+        strict_json_loads(huge)
+    with pytest.raises(DiffError):
+        diff_sbom_texts(huge, DIFF_TARGET.read_text(encoding="utf-8"))
 
 
 def test_five_consecutive_runs_byte_identical() -> None:
@@ -583,6 +744,23 @@ def test_error_exit_codes_and_strict_json(tmp_path: Path, capsys) -> None:
     assert code == 2
     assert capsys.readouterr().err
 
+    # --out pointing to an existing directory rejected before diff computation
+    out_dir = tmp_path / "out_is_dir"
+    out_dir.mkdir()
+    code = main(
+        [
+            "diff",
+            "--base",
+            str(tmp_path / "missing.cdx.json"),
+            "--target",
+            str(DIFF_TARGET),
+            "--out",
+            str(out_dir),
+        ]
+    )
+    assert code == 2
+    assert "directory" in capsys.readouterr().err
+
 
 def test_reparse_point_and_junction_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -591,8 +769,12 @@ def test_reparse_point_and_junction_guard(
     target_dir.mkdir()
     real_file = target_dir / "bom.cdx.json"
     _write_bom(real_file, [])
+    real_cfg = target_dir / "matcher-config.json"
+    shutil.copy2(DEFAULT_CONFIG, real_cfg)
+    real_snap = target_dir / "snap"
+    shutil.copytree(OSV_SNAPSHOT, real_snap)
 
-    # Test real NTFS junction on Windows when mklink /J is available.
+    # Test real NTFS junctions on Windows (both leaf and ancestor traversal).
     if os.name == "nt":
         junction = tmp_path / "junction_dir"
         proc = subprocess.run(
@@ -605,18 +787,74 @@ def test_reparse_point_and_junction_guard(
                 assert is_reparse_point_or_symlink(junction) is True
                 with pytest.raises(DiffError, match="symlink or junction"):
                     reject_symlink_or_junction(junction, "--snapshot")
-                code = main(
-                    [
-                        "diff",
-                        "--base",
-                        str(DIFF_BASE),
-                        "--target",
-                        str(DIFF_TARGET),
-                        "--snapshot",
-                        str(junction),
-                    ]
+
+                # Ancestor junction on --base
+                assert (
+                    main(
+                        [
+                            "diff",
+                            "--base",
+                            str(junction / "bom.cdx.json"),
+                            "--target",
+                            str(DIFF_TARGET),
+                        ]
+                    )
+                    == 2
                 )
-                assert code == 2
+                # Ancestor junction on --config
+                assert (
+                    main(
+                        [
+                            "diff",
+                            "--base",
+                            str(DIFF_BASE),
+                            "--target",
+                            str(DIFF_TARGET),
+                            "--snapshot",
+                            str(OSV_SNAPSHOT),
+                            "--config",
+                            str(junction / "matcher-config.json"),
+                        ]
+                    )
+                    == 2
+                )
+                # Ancestor junction on --snapshot
+                assert (
+                    main(
+                        [
+                            "diff",
+                            "--base",
+                            str(DIFF_BASE),
+                            "--target",
+                            str(DIFF_TARGET),
+                            "--snapshot",
+                            str(junction / "snap"),
+                        ]
+                    )
+                    == 2
+                )
+                # Ancestor junction on --out MUST NOT write into target_dir
+                outside_out = target_dir / "escaped.json"
+                assert (
+                    main(
+                        [
+                            "diff",
+                            "--base",
+                            str(DIFF_BASE),
+                            "--target",
+                            str(DIFF_TARGET),
+                            "--out",
+                            str(junction / "escaped.json"),
+                        ]
+                    )
+                    == 2
+                )
+                assert not outside_out.exists()
+                # Lexical traversal through junction/../ must still be rejected
+                with pytest.raises(DiffError, match="symlink or junction"):
+                    reject_symlink_or_junction(
+                        junction / ".." / "real_dir" / "bom.cdx.json", "--base"
+                    )
             finally:
                 subprocess.run(
                     ["cmd", "/c", "rmdir", str(junction)],
@@ -626,6 +864,7 @@ def test_reparse_point_and_junction_guard(
 
     # Also test cross-platform via mocked st_file_attributes reparse point flag.
     class _FakeStat:
+        st_mode = 0o100644
         st_file_attributes = 0x0400  # FILE_ATTRIBUTE_REPARSE_POINT
 
     monkeypatch.setattr(os, "lstat", lambda _p: _FakeStat())
