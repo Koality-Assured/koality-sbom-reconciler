@@ -269,26 +269,41 @@ def _evaluate_range_events(
     if not raw_parsed:
         return False, None
 
-    # Discard degenerate consecutive [introduced, fixed/limit) pairs where end <= start.
+    # Sort events first so unsorted multi-interval OSV ranges stay intact.
+    raw_parsed.sort(key=lambda item: (item[0], item[1]))
+
+    # Cancel standalone zero-width [b, b) pairs without dropping endpoints that
+    # close an earlier open interval (e.g. [0, 1.0.0) followed by [1.0.0, 2.0.0)).
     parsed_events: list[tuple[_BoundKey, int, str, str]] = []
+    open_range = False
     idx = 0
     while idx < len(raw_parsed):
         curr = raw_parsed[idx]
-        if (
-            idx + 1 < len(raw_parsed)
-            and curr[2] == "introduced"
-            and raw_parsed[idx + 1][2] in ("fixed", "limit")
-            and raw_parsed[idx + 1][0] <= curr[0]
-        ):
-            idx += 2
-            continue
-        parsed_events.append(curr)
+        bound, _order, kind, _raw = curr
+        if kind == "introduced":
+            open_range = True
+            parsed_events.append(curr)
+        elif kind in ("fixed", "limit"):
+            if open_range:
+                open_range = False
+                parsed_events.append(curr)
+            elif (
+                idx + 1 < len(raw_parsed)
+                and raw_parsed[idx + 1][2] == "introduced"
+                and raw_parsed[idx + 1][0] == bound
+            ):
+                idx += 2
+                continue
+            else:
+                parsed_events.append(curr)
+        elif kind == "last_affected":
+            if open_range:
+                open_range = False
+            parsed_events.append(curr)
         idx += 1
 
     if not parsed_events:
         return False, None
-
-    parsed_events.sort(key=lambda item: (item[0], item[1]))
     candidate_key = _BoundKey(candidate)
 
     in_range = False

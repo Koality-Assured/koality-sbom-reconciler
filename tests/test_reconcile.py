@@ -892,6 +892,34 @@ def test_unparseable_and_degenerate_ranges_fail_closed() -> None:
         },
     ) == (True, "2.0.0")
 
+    # Unsorted multi-interval range must sort before zero-width cancellation:
+    # [0, 1.0.0) U [2.0.0, 2.5.0)
+    unsorted_multi = {
+        "ranges": [
+            {
+                "type": "SEMVER",
+                "events": [
+                    {"introduced": "2.0.0"},
+                    {"fixed": "1.0.0"},
+                    {"introduced": "0"},
+                    {"fixed": "2.5.0"},
+                ],
+            }
+        ]
+    }
+    assert match_affected_entry(parse_version("0.5.0", "semver"), unsorted_multi) == (
+        True,
+        "1.0.0",
+    )
+    assert match_affected_entry(parse_version("1.5.0", "semver"), unsorted_multi) == (
+        False,
+        None,
+    )
+    assert match_affected_entry(parse_version("2.1.0", "semver"), unsorted_multi) == (
+        True,
+        "2.5.0",
+    )
+
 
 def test_unmapped_severity_raw_and_cvss_v4_preserved(tmp_path: Path) -> None:
     cvss4 = "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"
