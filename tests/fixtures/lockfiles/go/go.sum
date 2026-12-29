@@ -5,4 +5,4 @@ github.com/!azure/azure-sdk-for-go v1.11.1/go.mod h1:MAgx6rem8ZNI9wgjRMRwKlWcFr6
 github.com/example/pseudo v0.0.0-20231010123456-0123456789ab h1:4g/n60xhHnQzWyWvYBQj0sN4xo9P5HpWPKfST15tTZU=
 github.com/example/pseudo v0.0.0-20231010123456-0123456789ab/go.mod h1:aNmJIhr200vqmIYy4L4XM9mjWKGCQhp9SHstubn1buE=
 github.com/example/legacy v2.0.0+incompatible/go.mod h1:5BQjVaH0IgGAnfpvdqiCxKgtijWF9tIUXFgP1+Km9i4=
-github.com/example/mixedCase v0.5.0 h1:Nvj4br0r8w/jwTKJBc+BV93+QFFIzv6d1ihKJWmB7gI=
+github.com/example/mixed!case v0.5.0 h1:Nvj4br0r8w/jwTKJBc+BV93+QFFIzv6d1ihKJWmB7gI=

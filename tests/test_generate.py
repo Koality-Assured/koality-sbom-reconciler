@@ -17,6 +17,7 @@ from sbom_reconciler.cyclonedx import normalize_bom, validate_bom
 from sbom_reconciler.generate import (
     SYFT_IMAGE,
     GenerateError,
+    _run_bounded_subprocess,
     _sanitize_url,
     generate_bom_from_image,
     generate_bom_from_lockfile,
@@ -410,6 +411,7 @@ def test_negative_uv_and_poetry_rejected() -> None:
         "github.com/example/a 1.0.0 " + _goh1("x"),  # missing v
         "github.com/example/a v1.0 " + _goh1("x"),  # short semver
         "github.com/!Azure/a v1.0.0 " + _goh1("x"),  # invalid ! escape
+        "github.com/Azure/go-autorest v1.0.0 " + _goh1("x"),  # unescaped uppercase
         "github.com/example/a! v1.0.0 " + _goh1("x"),  # trailing !
         "github.com/../evil v1.0.0 " + _goh1("x"),  # traversal
         "github.com/example/a v1.0.0 h2:" + "A" * 43 + "=",  # wrong prefix
@@ -519,3 +521,208 @@ def test_cli_generate_rejects_ntfs_junction_or_symlink(tmp_path: Path) -> None:
 
     code = main(["sbom", "generate", "--lockfile", str(link_dir / "go.sum")])
     assert code == 2
+
+
+def test_r1_syft_malformed_types_and_duplicate_bom_ref_exit_2(
+    tmp_path: Path,
+) -> None:
+    bad_null_comp = (
+        '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[null]}'
+    )
+    bad_type_comp = (
+        '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,'
+        '"components":[{"type":"library","name":123,"version":"1.0"}]}'
+    )
+    dup_ref = (
+        '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,'
+        '"components":['
+        '{"type":"library","name":"a","bom-ref":"same"},'
+        '{"type":"library","name":"b","bom-ref":"same"}]}'
+    )
+    for payload in (bad_null_comp, bad_type_comp, dup_ref):
+        with pytest.raises(GenerateError):
+            normalize_syft_cyclonedx_json(payload)
+
+    # Also verify CLI returns exit code 2 (not uncaught rc=1).
+    bad_file = tmp_path / "bad.cdx.json"
+    bad_file.write_text(bad_null_comp, encoding="utf-8")
+    assert (
+        main(["sbom", "generate", "--lockfile", str(bad_file), "--format", "npm"]) == 2
+    )
+
+
+def test_r1_syft_duplicate_identity_order_independence_and_volatile_props() -> None:
+    import json
+
+    c1 = {
+        "type": "library",
+        "name": "dup-lib",
+        "version": "1.0.0",
+        "purl": "pkg:npm/dup-lib@1.0.0",
+        "bom-ref": "ref-alpha",
+        "properties": [{"name": "origin", "value": "layer-1"}],
+    }
+    c2 = {
+        "type": "library",
+        "name": "dup-lib",
+        "version": "1.0.0",
+        "purl": "pkg:npm/dup-lib@1.0.0",
+        "bom-ref": "ref-beta",
+        "properties": [{"name": "origin", "value": "layer-2"}],
+    }
+    bom1 = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "version": 1,
+        "properties": [
+            {"name": "syft:metadata:timestamp", "value": "2026-01-01T00:00:00Z"}
+        ],
+        "metadata": {
+            "properties": [
+                {"name": "syft:cataloger:timestamp", "value": "2026-01-01T00:00:00Z"}
+            ]
+        },
+        "components": [c1, c2],
+        "dependencies": [{"ref": "ref-alpha", "dependsOn": ["ref-beta"]}],
+    }
+    bom2 = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "version": 1,
+        "components": [c2, c1],
+        "dependencies": [{"ref": "ref-alpha", "dependsOn": ["ref-beta"]}],
+    }
+    out1 = serialize_json(normalize_syft_cyclonedx_json(json.dumps(bom1)))
+    out2 = serialize_json(normalize_syft_cyclonedx_json(json.dumps(bom2)))
+    assert out1 == out2
+    assert "syft:metadata:timestamp" not in out1
+    assert "syft:cataloger:timestamp" not in out1
+
+
+def test_r1_bounded_subprocess_kills_overflowing_child() -> None:
+    cmd = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stdout.buffer.write(b'A' * 200_000)",
+    ]
+    with pytest.raises(GenerateError, match="maximum size limit"):
+        _run_bounded_subprocess(
+            cmd,
+            timeout=10,
+            max_stdout_bytes=1024,
+            max_stderr_bytes=1024,
+        )
+
+
+def test_r1_bounded_subprocess_truncates_stderr_safely() -> None:
+    cmd = [
+        sys.executable,
+        "-c",
+        "import sys; sys.stderr.buffer.write(b'E' * 20_000); sys.exit(3)",
+    ]
+    rc, out, err = _run_bounded_subprocess(
+        cmd,
+        timeout=10,
+        max_stdout_bytes=1024,
+        max_stderr_bytes=512,
+    )
+    assert rc == 3
+    assert out == b""
+    assert len(err) == 512
+
+
+def test_r1_sanitize_url_scp_and_expanded_query_keys_and_file() -> None:
+    assert (
+        _sanitize_url(
+            "git@github.com:org/repo.git?token=SECRET123&x-goog-signature=SIG&authorization=BEARER&sas=SAS&ref=main#commit",
+            "git",
+        )
+        == "ssh://github.com/org/repo.git?ref=main"
+    )
+    assert (
+        _sanitize_url("https://host/repo.git?refresh_token=R&id_token=I&keep=ok", "git")
+        == "https://host/repo.git?keep=ok"
+    )
+    assert _sanitize_url("file:///home/alice/secret/pkg", "npm") == "file:<redacted>"
+
+
+def test_r1_toml_four_quote_close_and_dotted_keys_rejected() -> None:
+    evil_four_quote = 'version = 1\na = """x""""\nb = ' + "[" * 80 + "0" + "]" * 80
+    with pytest.raises(GenerateError, match="nesting depth"):
+        generate_uv_bom(evil_four_quote)
+
+    evil_six_quote = 'version = 1\na = """x""""""\n'
+    with pytest.raises(GenerateError, match="excessive consecutive quotes"):
+        generate_uv_bom(evil_six_quote)
+
+    evil_dotted = "version = 1\n" + ".".join(["a"] * 100) + " = 1\n"
+    with pytest.raises(GenerateError, match="key nesting depth"):
+        generate_uv_bom(evil_dotted)
+
+
+def test_r1_minor_hardening_regressions() -> None:
+    # npm packages[""] non-dict rejected.
+    with pytest.raises(GenerateError):
+        generate_npm_bom('{"lockfileVersion": 3, "packages": {"": "bad"}}')
+
+    # npm conflicting SRI digests on merged duplicate purl rejected.
+    h1 = base64.b64encode(hashlib.sha256(b"one").digest()).decode()
+    h2 = base64.b64encode(hashlib.sha256(b"two").digest()).decode()
+    conflict_npm = (
+        '{"lockfileVersion":3,"packages":{"":{},'
+        f'"node_modules/a":{{"version":"1.0.0","integrity":"sha256-{h1}"}},'
+        f'"node_modules/b/node_modules/a":{{"version":"1.0.0","integrity":"sha256-{h2}"}}}}}}'
+    )
+    with pytest.raises(GenerateError, match="Conflicting"):
+        generate_npm_bom(conflict_npm)
+
+    # npm non-canonical SRI base64 padding rejected.
+    bad_b64 = "A" * 42 + "B="
+    with pytest.raises(GenerateError, match="Non-canonical"):
+        generate_npm_bom(
+            f'{{"lockfileVersion":3,"packages":{{"":{{}},"node_modules/a":{{"version":"1.0.0","integrity":"sha256-{bad_b64}"}}}}}}'
+        )
+
+    # Windows drive / UNC local paths rejected in uv.lock and poetry.lock.
+    for bad_path in ("C:/secret/dir", "D:relative", "//server/share/pkg"):
+        with pytest.raises(GenerateError):
+            generate_uv_bom(
+                f'version = 1\n[[package]]\nname = "a"\nversion = "1.0"\nsource = {{ directory = "{bad_path}" }}\n'
+            )
+        with pytest.raises(GenerateError):
+            generate_poetry_bom(
+                f'[[package]]\nname = "a"\nversion = "1.0"\n[package.source]\ntype = "DIRECTORY"\nurl = "{bad_path}"\n'
+            )
+
+    # Poetry PEP 503 metadata.files collision & wrong field types rejected.
+    with pytest.raises(GenerateError, match="Duplicate PEP 503"):
+        generate_poetry_bom("[metadata.files]\nmy_pkg = []\nmy-pkg = []\n")
+    with pytest.raises(GenerateError, match="description"):
+        generate_poetry_bom(
+            '[[package]]\nname = "a"\nversion = "1.0"\ndescription = 123\n'
+        )
+    with pytest.raises(GenerateError, match="source.type"):
+        generate_poetry_bom(
+            '[[package]]\nname = "a"\nversion = "1.0"\n[package.source]\ntype = 123\n'
+        )
+
+    # BiDi format characters rejected before strip.
+    with pytest.raises(GenerateError, match="Control character"):
+        generate_go_bom("github.com/example/a\u202e v1.0.0 " + _goh1("x"))
+    with pytest.raises(GenerateError, match="Control character"):
+        generate_npm_bom(
+            '{"lockfileVersion":3,"packages":{"":{},'
+            '"node_modules/a":{"version":"1.0.0\\u200b"}}}'
+        )
+
+    # Syft source schemes and traversal rejected in --image.
+    for bad_img in (
+        "dir:./app",
+        "file:/tmp/img.tar",
+        "oci-dir:./oci",
+        "docker-archive:img.tar",
+        "registry:ghcr.io/org/app:v1",
+        "ghcr.io/../evil:latest",
+    ):
+        with pytest.raises(GenerateError):
+            validate_image_ref(bad_img)

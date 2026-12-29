@@ -10,6 +10,7 @@ import re
 import shutil
 import stat
 import subprocess
+import threading
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ from sbom_reconciler import ENGINE_NAME, __version__
 from sbom_reconciler.cyclonedx import (
     BomValidationError,
     normalize_bom,
+    validate_bom,
 )
 from sbom_reconciler.diff import DiffError, reject_symlink_or_junction
 from sbom_reconciler.json_io import JsonParseError, canonical_json, strict_json_loads
@@ -29,7 +31,9 @@ from sbom_reconciler.purl import PurlError, canonicalize_purl, parse_purl
 MAX_LOCKFILE_BYTES = 32 * 1024 * 1024  # 32 MiB hard cap
 MAX_LOCKFILE_LINES = 500_000
 MAX_TOML_DEPTH = 64
+MAX_TOML_KEY_DEPTH = 64
 MAX_SYFT_OUTPUT_BYTES = 64 * 1024 * 1024  # 64 MiB hard cap
+MAX_SYFT_STDERR_BYTES = 64 * 1024  # 64 KiB hard cap
 DEFAULT_SYFT_TIMEOUT_SECONDS = 300
 
 SYFT_VERSION = "v1.57.0"
@@ -61,8 +65,24 @@ _GO_MOD_SEGMENT_RE = re.compile(r"\A[A-Za-z0-9._~-]+\Z")
 _NPM_SCOPE_RE = re.compile(r"\A@[^/\s\\]+\Z")
 _IMAGE_REF_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,511}\Z")
 _SCP_GIT_URL_RE = re.compile(r"\A(?:[^@/\s:]+(?::[^@/\s]*)?@)([^:/\s]+):(.+)\Z")
-_CONTROL_CHARS_NO_WS_RE = re.compile(r"[\x00-\x1f\x7f]")
-_CONTROL_CHARS_ALLOW_LINE_WS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_CONTROL_CHARS_NO_WS_RE = re.compile(
+    r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]"
+)
+_CONTROL_CHARS_ALLOW_LINE_WS_RE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]"
+)
+_DRIVE_PREFIX_RE = re.compile(r"\A[A-Za-z]:")
+_SYFT_SOURCE_SCHEME_RE = re.compile(
+    r"\A(?:dir|file|oci-dir|oci-archive|docker-archive|docker|registry|singularity|snap|tar|http|https|ssh|ftp):",
+    re.IGNORECASE,
+)
+_VOLATILE_SYFT_PROPS = frozenset(
+    {
+        "syft:metadata:timestamp",
+        "syft:cataloger:timestamp",
+        "syft:image:created",
+    }
+)
 
 _SRI_ALG_MAP: dict[str, tuple[str, int]] = {
     "sha1": ("SHA-1", 20),
@@ -84,20 +104,45 @@ _SENSITIVE_QUERY_KEYS = frozenset(
         "apikey",
         "auth",
         "auth_token",
+        "authorization",
         "client_secret",
+        "credential",
+        "credentials",
+        "id_token",
         "job_token",
         "key",
         "oauth_token",
         "passwd",
         "password",
+        "private-token",
         "private_token",
+        "refresh_token",
+        "sas",
+        "se",
         "secret",
         "sig",
         "signature",
         "token",
+        "x-amz-credential",
         "x-amz-security-token",
         "x-amz-signature",
+        "x-goog-credential",
+        "x-goog-signature",
     }
+)
+_SENSITIVE_QUERY_SUBSTRINGS = (
+    "token",
+    "secret",
+    "signature",
+    "password",
+    "passwd",
+    "authorization",
+    "credential",
+    "apikey",
+    "api_key",
+    "api-key",
+    "private_key",
+    "private-key",
 )
 
 
@@ -212,12 +257,52 @@ def _build_bom(
 
 
 def _check_safe_path(path: Path | str, label: str) -> Path:
-    file_path = Path(path)
+    raw = os.fspath(path)
+    if os.name == "nt":
+        drive, tail = os.path.splitdrive(raw)
+        if drive and not tail.startswith(("\\", "/")):
+            raise GenerateError(f"Drive-relative path not allowed for {label}: {raw!r}")
+    file_path = Path(raw)
     try:
         reject_symlink_or_junction(file_path, label)
     except DiffError as exc:
         raise GenerateError(str(exc)) from exc
     return file_path
+
+
+def _check_line_count(
+    text: str, label: str, max_lines: int = MAX_LOCKFILE_LINES
+) -> None:
+    """Reject text containing more than ``max_lines`` logical lines."""
+    normalized = text.replace("\r\n", "\n")
+    line_count = normalized.count("\n")
+    if normalized and not normalized.endswith("\n"):
+        line_count += 1
+    if line_count > max_lines:
+        raise GenerateError(f"{label} exceeds maximum line count ({max_lines})")
+
+
+def _normalize_safe_local_path(raw: str, label: str) -> str:
+    """Validate and normalize a relative local source path (rejecting drive/UNC/traversal)."""
+    _reject_control_chars(raw, label)
+    stripped = raw.strip()
+    if not stripped:
+        raise GenerateError(f"Empty local source path in {label}")
+    if _DRIVE_PREFIX_RE.match(stripped):
+        raise GenerateError(f"Windows drive path not allowed in {label}")
+    norm_local = stripped.replace("\\", "/")
+    if norm_local.startswith("/"):
+        raise GenerateError(f"Absolute or UNC local source path not allowed in {label}")
+    if ".." in norm_local.split("/"):
+        raise GenerateError(f"Parent traversal not allowed in {label}")
+    return norm_local
+
+
+def _is_sensitive_query_key(key: str) -> bool:
+    lowered = key.lower()
+    if lowered in _SENSITIVE_QUERY_KEYS:
+        return True
+    return any(tok in lowered for tok in _SENSITIVE_QUERY_SUBSTRINGS)
 
 
 def read_lockfile_text(
@@ -271,10 +356,7 @@ def read_lockfile_text(
         raise GenerateError(f"Invalid UTF-8 in {label} {file_path}: {exc}") from exc
 
     _reject_lockfile_control_chars(text, label)
-    if text.count("\n") >= MAX_LOCKFILE_LINES:
-        raise GenerateError(
-            f"{label} exceeds maximum line count ({MAX_LOCKFILE_LINES}): {file_path}"
-        )
+    _check_line_count(text, label)
     return text
 
 
@@ -301,13 +383,14 @@ def _sanitize_url(raw_url: str, label: str) -> str:
     if not url:
         raise GenerateError(f"Empty URL in {label}")
 
-    # Handle SCP-like git URLs such as git@github.com:org/repo.git or user:token@host:repo
+    # Normalize SCP-like git URLs (e.g. git@github.com:org/repo.git?token=...#ref)
+    # and fall through to standard urlsplit sanitization so query/fragment are scrubbed.
     scp_match = _SCP_GIT_URL_RE.match(url)
     if scp_match and "://" not in url:
         host, path = scp_match.group(1), scp_match.group(2)
         if not path.startswith("/"):
             path = f"/{path}"
-        return f"ssh://{host}{path}"
+        url = f"ssh://{host}{path}"
 
     try:
         parts = urlsplit(url)
@@ -317,11 +400,16 @@ def _sanitize_url(raw_url: str, label: str) -> str:
     if not parts.scheme:
         raise GenerateError(f"URL missing scheme in {label}")
 
+    scheme = parts.scheme.lower()
+    if scheme == "file":
+        # Never leak host filesystem paths, userinfo, query params, or fragments.
+        return "file:<redacted>"
+
     # Strip any userinfo (user:pass@host) while preserving host and optional port.
     netloc = parts.netloc
     if "@" in netloc:
         netloc = netloc.rsplit("@", 1)[1]
-    if not netloc and parts.scheme.lower() not in ("file",):
+    if not netloc:
         raise GenerateError(f"URL missing host in {label}")
 
     # Drop sensitive query keys; preserve non-sensitive query params sorted.
@@ -329,7 +417,7 @@ def _sanitize_url(raw_url: str, label: str) -> str:
     if parts.query:
         kept: list[tuple[str, str]] = []
         for key, value in parse_qsl(parts.query, keep_blank_values=True):
-            if key.lower() in _SENSITIVE_QUERY_KEYS:
+            if _is_sensitive_query_key(key):
                 continue
             kept.append((key, value))
         if kept:
@@ -337,7 +425,7 @@ def _sanitize_url(raw_url: str, label: str) -> str:
             safe_query = urlencode(kept)
 
     # Always strip fragments (can carry tokens or non-deterministic refs).
-    return urlunsplit((parts.scheme.lower(), netloc, parts.path, safe_query, ""))
+    return urlunsplit((scheme, netloc, parts.path, safe_query, ""))
 
 
 def _parse_sri_hashes(integrity: str, label: str) -> set[tuple[str, str]]:
@@ -347,7 +435,7 @@ def _parse_sri_hashes(integrity: str, label: str) -> set[tuple[str, str]]:
     if not stripped:
         raise GenerateError(f"Empty integrity hash in {label}")
 
-    result: set[tuple[str, str]] = set()
+    result: dict[str, str] = {}
     for token in stripped.split():
         if "-" not in token:
             raise GenerateError(f"Malformed integrity hash in {label}: {token!r}")
@@ -368,8 +456,14 @@ def _parse_sri_hashes(integrity: str, label: str) -> set[tuple[str, str]]:
             raise GenerateError(
                 f"Unexpected {cdx_alg} digest length ({len(digest)} bytes) in {label}"
             )
-        result.add((cdx_alg, digest.hex()))
-    return result
+        if base64.b64encode(digest).decode("ascii") != raw_b64:
+            raise GenerateError(f"Non-canonical base64 integrity digest in {label}")
+        hex_digest = digest.hex()
+        existing = result.get(cdx_alg)
+        if existing is not None and existing != hex_digest:
+            raise GenerateError(f"Conflicting {cdx_alg} integrity hashes in {label}")
+        result[cdx_alg] = hex_digest
+    return set(result.items())
 
 
 def _parse_hex_hash(raw_hash: str, label: str) -> tuple[str, str]:
@@ -388,9 +482,15 @@ def _parse_hex_hash(raw_hash: str, label: str) -> tuple[str, str]:
     return (cdx_alg, raw_hex.lower())
 
 
-def _reject_excessive_toml_depth(text: str, max_depth: int = MAX_TOML_DEPTH) -> None:
-    """Reject untrusted TOML with excessive inline table/array nesting."""
+def _reject_excessive_toml_depth(
+    text: str,
+    max_depth: int = MAX_TOML_DEPTH,
+    max_key_depth: int = MAX_TOML_KEY_DEPTH,
+) -> None:
+    """Reject untrusted TOML with excessive inline/table/dotted-key nesting."""
     depth = 0
+    key_dot_depth = 0
+    in_key_context = True
     i = 0
     n = len(text)
     in_comment = False
@@ -402,6 +502,8 @@ def _reject_excessive_toml_depth(text: str, max_depth: int = MAX_TOML_DEPTH) -> 
         if in_comment:
             if ch == "\n":
                 in_comment = False
+                in_key_context = True
+                key_dot_depth = 0
             i += 1
             continue
 
@@ -411,9 +513,18 @@ def _reject_excessive_toml_depth(text: str, max_depth: int = MAX_TOML_DEPTH) -> 
                 continue
             if triple:
                 if text[i : i + 3] == quote_char * 3:
+                    # Per TOML 1.0, a closing delimiter may contain 3 to 5 quotes
+                    # (1 or 2 trailing quotes are literal content); 6+ is invalid.
+                    run_len = 3
+                    while i + run_len < n and text[i + run_len] == quote_char:
+                        run_len += 1
+                    if run_len >= 6:
+                        raise GenerateError(
+                            "Invalid TOML lockfile: excessive consecutive quotes"
+                        )
                     quote_char = None
                     triple = False
-                    i += 3
+                    i += run_len
                     continue
             elif ch == quote_char:
                 quote_char = None
@@ -440,9 +551,25 @@ def _reject_excessive_toml_depth(text: str, max_depth: int = MAX_TOML_DEPTH) -> 
                 raise GenerateError(
                     f"Invalid TOML lockfile: nesting depth exceeds {max_depth}"
                 )
+            key_dot_depth = 0
+            in_key_context = True
         elif ch in "}]":
             if depth > 0:
                 depth -= 1
+            key_dot_depth = 0
+            in_key_context = False
+        elif ch == "=":
+            in_key_context = False
+            key_dot_depth = 0
+        elif ch in (",", "\n"):
+            in_key_context = True
+            key_dot_depth = 0
+        elif ch == "." and in_key_context:
+            key_dot_depth += 1
+            if key_dot_depth >= max_key_depth:
+                raise GenerateError(
+                    f"Invalid TOML lockfile: key nesting depth exceeds {max_key_depth}"
+                )
         i += 1
 
 
@@ -537,6 +664,10 @@ def _unescape_go_module_path(raw: str) -> str:
                 )
             out.append(nxt.upper())
             i += 2
+        elif "A" <= ch <= "Z":
+            raise GenerateError(
+                f"Unescaped uppercase character {ch!r} not allowed in Go module path: {raw!r}"
+            )
         else:
             out.append(ch)
             i += 1
@@ -596,6 +727,8 @@ def generate_npm_bom(text: str) -> dict[str, Any]:
     if not isinstance(packages, dict):
         raise GenerateError("package-lock.json must contain a 'packages' object")
 
+    if "" in packages and not isinstance(packages[""], dict):
+        raise GenerateError("package-lock.json packages[''] must be an object")
     root_entry = packages.get("")
     root_comp: dict[str, Any] | None = None
     if isinstance(root_entry, dict):
@@ -684,9 +817,17 @@ def generate_npm_bom(text: str) -> dict[str, Any]:
                 raise GenerateError(
                     f"npm 'integrity' for {pkg_path!r} must be a string"
                 )
-            draft.hashes.update(
-                _parse_sri_hashes(integrity, f"npm integrity for {pkg_path!r}")
+            parsed_hashes = _parse_sri_hashes(
+                integrity, f"npm integrity for {pkg_path!r}"
             )
+            existing_by_alg = dict(draft.hashes)
+            for alg, hex_digest in parsed_hashes:
+                prev = existing_by_alg.get(alg)
+                if prev is not None and prev != hex_digest:
+                    raise GenerateError(
+                        f"Conflicting {alg} integrity hashes for merged npm package {purl}"
+                    )
+            draft.hashes.update(parsed_hashes)
 
         resolved = entry.get("resolved")
         if resolved is not None:
@@ -845,12 +986,9 @@ def generate_uv_bom(text: str) -> dict[str, Any]:
         if source_val is not None and source_kind == "url":
             draft.properties.add(("sbvr:source:url", source_val))
         elif source_val is not None and source_kind == "local":
-            # Keep only basename/relative marker; avoid leaking arbitrary host paths.
-            norm_local = source_val.replace("\\", "/")
-            if norm_local.startswith("/") or ".." in norm_local.split("/"):
-                raise GenerateError(
-                    f"Unsafe local source path in uv.lock package[{idx}]"
-                )
+            norm_local = _normalize_safe_local_path(
+                source_val, f"uv.lock package[{idx}]"
+            )
             draft.properties.add(("sbvr:source:path", norm_local))
 
         marker = pkg.get("marker")
@@ -936,6 +1074,10 @@ def generate_poetry_bom(text: str) -> dict[str, Any]:
                         f"poetry.lock metadata.files[{k!r}] must be a list"
                     )
                 meta_norm_name, _ = _make_pypi_purl(k, None)
+                if meta_norm_name in meta_files:
+                    raise GenerateError(
+                        f"Duplicate PEP 503 key {meta_norm_name!r} in poetry.lock metadata.files"
+                    )
                 meta_files[meta_norm_name] = v
 
     packages = data.get("package", [])
@@ -964,11 +1106,15 @@ def generate_poetry_bom(text: str) -> dict[str, Any]:
             drafts[purl] = draft
 
         description = pkg.get("description")
-        if isinstance(description, str) and draft.description is None:
+        if description is not None:
+            if not isinstance(description, str):
+                raise GenerateError(
+                    f"poetry.lock package[{idx}] 'description' must be a string"
+                )
             _reject_control_chars(
                 description, f"poetry.lock package[{idx}] description"
             )
-            if description.strip():
+            if draft.description is None and description.strip():
                 draft.description = description.strip()
 
         is_optional = pkg.get("optional") is True
@@ -1016,32 +1162,49 @@ def generate_poetry_bom(text: str) -> dict[str, Any]:
                 raise GenerateError(
                     f"poetry.lock package[{idx}] 'source' must be a table"
                 )
-            src_type = source.get("type")
-            if isinstance(src_type, str):
+            src_type_raw = source.get("type")
+            src_type: str | None = None
+            if src_type_raw is not None:
+                if not isinstance(src_type_raw, str):
+                    raise GenerateError(
+                        f"poetry.lock package[{idx}] source.type must be a string"
+                    )
                 _reject_control_chars(
-                    src_type, f"poetry.lock package[{idx}] source.type"
+                    src_type_raw, f"poetry.lock package[{idx}] source.type"
                 )
-                if src_type.strip():
-                    draft.properties.add(("sbvr:source:type", src_type.strip()))
+                if src_type_raw.strip():
+                    src_type = src_type_raw.strip().lower()
+                    draft.properties.add(("sbvr:source:type", src_type))
             src_url = source.get("url")
-            if isinstance(src_url, str) and src_url.strip():
-                if src_type in ("directory", "file"):
-                    _reject_control_chars(
-                        src_url, f"poetry.lock package[{idx}] source.url"
+            if src_url is not None:
+                if not isinstance(src_url, str):
+                    raise GenerateError(
+                        f"poetry.lock package[{idx}] source.url must be a string"
                     )
-                    norm_local = src_url.strip().replace("\\", "/")
-                    if norm_local.startswith("/") or ".." in norm_local.split("/"):
-                        raise GenerateError(
-                            f"Unsafe local source path in poetry.lock package[{idx}]"
+                _reject_control_chars(src_url, f"poetry.lock package[{idx}] source.url")
+                if src_url.strip():
+                    if src_type in ("directory", "file"):
+                        norm_local = _normalize_safe_local_path(
+                            src_url, f"poetry.lock package[{idx}] source.url"
                         )
-                    draft.properties.add(("sbvr:source:path", norm_local))
-                else:
-                    safe_url = _sanitize_url(
-                        src_url, f"poetry.lock package[{idx}] source.url"
-                    )
-                    draft.properties.add(("sbvr:source:url", safe_url))
-            src_ref = source.get("resolved_reference") or source.get("reference")
-            if isinstance(src_ref, str):
+                        draft.properties.add(("sbvr:source:path", norm_local))
+                    else:
+                        safe_url = _sanitize_url(
+                            src_url, f"poetry.lock package[{idx}] source.url"
+                        )
+                        draft.properties.add(("sbvr:source:url", safe_url))
+            src_resolved_ref = source.get("resolved_reference")
+            src_plain_ref = source.get("reference")
+            if src_resolved_ref is not None and not isinstance(src_resolved_ref, str):
+                raise GenerateError(
+                    f"poetry.lock package[{idx}] source.resolved_reference must be a string"
+                )
+            if src_plain_ref is not None and not isinstance(src_plain_ref, str):
+                raise GenerateError(
+                    f"poetry.lock package[{idx}] source.reference must be a string"
+                )
+            src_ref = src_resolved_ref or src_plain_ref
+            if src_ref is not None:
                 _reject_control_chars(
                     src_ref, f"poetry.lock package[{idx}] source.reference"
                 )
@@ -1104,11 +1267,10 @@ def generate_go_bom(text: str) -> dict[str, Any]:
         raise GenerateError("Bare CR line ending not allowed in go.sum")
     if any(ch in normalized_text for ch in ("\x85", "\u2028", "\u2029")):
         raise GenerateError("Non-ASCII line separator not allowed in go.sum")
+    _check_line_count(normalized_text, "go.sum")
     lines = normalized_text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
-    if len(lines) > MAX_LOCKFILE_LINES:
-        raise GenerateError(f"go.sum exceeds maximum line count ({MAX_LOCKFILE_LINES})")
 
     # Map (unescaped_module_path, base_version) -> {"zip": h1, "gomod": h1}
     modules: dict[tuple[str, str], dict[str, str]] = {}
@@ -1223,9 +1385,77 @@ def validate_image_ref(image_ref: str) -> str:
         raise GenerateError(
             f"Container image reference must not start with '-': {image_ref!r}"
         )
+    if _SYFT_SOURCE_SCHEME_RE.match(image_ref):
+        raise GenerateError(
+            f"Source scheme prefix not allowed in --image reference: {image_ref!r}"
+        )
     if not _IMAGE_REF_RE.match(image_ref):
         raise GenerateError(f"Invalid container image reference: {image_ref!r}")
+    ref_path = image_ref.split("@", 1)[0]
+    if ".." in ref_path.split("/"):
+        raise GenerateError(
+            f"Path traversal '..' not allowed in --image reference: {image_ref!r}"
+        )
     return image_ref
+
+
+def _strip_volatile_syft_properties(obj: dict[str, Any]) -> None:
+    """Remove known volatile Syft timestamp properties from a CycloneDX object."""
+    props = obj.get("properties")
+    if isinstance(props, list):
+        filtered = [
+            p
+            for p in props
+            if isinstance(p, dict) and p.get("name") not in _VOLATILE_SYFT_PROPS
+        ]
+        if filtered:
+            obj["properties"] = filtered
+        else:
+            obj.pop("properties", None)
+
+
+def _syft_canonical_payload_key(comp: dict[str, Any]) -> str:
+    """Build a canonical JSON string of a component excluding volatile bom-ref/timestamps."""
+    snapshot: dict[str, Any] = {}
+    for key, val in comp.items():
+        if key == "bom-ref":
+            continue
+        if key == "properties" and isinstance(val, list):
+            filtered = sorted(
+                (
+                    p
+                    for p in val
+                    if isinstance(p, dict) and p.get("name") not in _VOLATILE_SYFT_PROPS
+                ),
+                key=lambda p: (p.get("name", ""), p.get("value", "")),
+            )
+            if filtered:
+                snapshot[key] = filtered
+        elif key == "hashes" and isinstance(val, list):
+            snapshot[key] = sorted(
+                val, key=lambda h: (h.get("alg", ""), h.get("content", ""))
+            )
+        elif key == "tags" and isinstance(val, list):
+            snapshot[key] = sorted(val)
+        elif key == "components" and isinstance(val, list):
+            snapshot[key] = sorted(
+                (_syft_canonical_payload_key(c) for c in val if isinstance(c, dict))
+            )
+        else:
+            snapshot[key] = val
+    return canonical_json(snapshot)
+
+
+def _syft_component_sort_key(comp: dict[str, Any]) -> tuple[str, ...]:
+    """Total deterministic sort key including canonical payload tie-breaker."""
+    return (
+        comp.get("purl") or "",
+        comp.get("group") or "",
+        comp.get("name") or "",
+        comp.get("version") or "",
+        comp.get("type") or "",
+        _syft_canonical_payload_key(comp),
+    )
 
 
 def _deterministic_bom_ref(component: dict[str, Any], index: int) -> str:
@@ -1233,6 +1463,7 @@ def _deterministic_bom_ref(component: dict[str, Any], index: int) -> str:
     basis = {
         "group": component.get("group") or "",
         "name": component.get("name") or "",
+        "payload": _syft_canonical_payload_key(component),
         "purl": component.get("purl") or "",
         "type": component.get("type") or "",
         "version": component.get("version") or "",
@@ -1242,21 +1473,30 @@ def _deterministic_bom_ref(component: dict[str, Any], index: int) -> str:
     return f"ref-{digest}"
 
 
-def _rewrite_syft_component_refs(
-    bom: dict[str, Any],
-) -> None:
+def _canonicalize_syft_purls_and_strip(comp: dict[str, Any]) -> None:
+    """Recursively canonicalize purls and strip volatile Syft properties."""
+    if isinstance(comp.get("purl"), str):
+        try:
+            comp["purl"] = canonicalize_purl(comp["purl"])
+        except PurlError as exc:
+            raise GenerateError(
+                f"Invalid purl in Syft CycloneDX output: {exc}"
+            ) from exc
+    _strip_volatile_syft_properties(comp)
+    nested = comp.get("components")
+    if isinstance(nested, list):
+        for child in nested:
+            if isinstance(child, dict):
+                _canonicalize_syft_purls_and_strip(child)
+
+
+def _rewrite_syft_component_refs(bom: dict[str, Any]) -> None:
     """Replace volatile Syft bom-refs deterministically and update dependencies."""
     ref_map: dict[str, str] = {}
+    seen_old_refs: set[str] = set()
     counter_by_key: dict[str, int] = {}
 
     def _visit(comp: dict[str, Any]) -> None:
-        if isinstance(comp.get("purl"), str):
-            try:
-                comp["purl"] = canonicalize_purl(comp["purl"])
-            except PurlError as exc:
-                raise GenerateError(
-                    f"Invalid purl in Syft CycloneDX output: {exc}"
-                ) from exc
         key_basis = canonical_json(
             {
                 "group": comp.get("group") or "",
@@ -1268,78 +1508,43 @@ def _rewrite_syft_component_refs(
         )
         idx = counter_by_key.get(key_basis, 0)
         counter_by_key[key_basis] = idx + 1
-        new_ref = _deterministic_bom_ref(comp, idx)
         old_ref = comp.get("bom-ref")
+        if isinstance(old_ref, str) and old_ref:
+            if old_ref in seen_old_refs:
+                raise GenerateError(
+                    f"Duplicate bom-ref {old_ref!r} in Syft CycloneDX output"
+                )
+            seen_old_refs.add(old_ref)
+        new_ref = _deterministic_bom_ref(comp, idx)
         if isinstance(old_ref, str) and old_ref:
             ref_map[old_ref] = new_ref
         comp["bom-ref"] = new_ref
 
-        # Strip volatile Syft properties if present.
-        props = comp.get("properties")
-        if isinstance(props, list):
-            comp["properties"] = [
-                p
-                for p in props
-                if isinstance(p, dict)
-                and p.get("name")
-                not in {
-                    "syft:metadata:timestamp",
-                    "syft:cataloger:timestamp",
-                    "syft:image:created",
-                }
-            ]
-            if not comp["properties"]:
-                comp.pop("properties", None)
-
         nested = comp.get("components")
         if isinstance(nested, list):
-            for child in nested:
-                if isinstance(child, dict) and isinstance(child.get("purl"), str):
-                    try:
-                        child["purl"] = canonicalize_purl(child["purl"])
-                    except PurlError as exc:
-                        raise GenerateError(
-                            f"Invalid purl in Syft CycloneDX output: {exc}"
-                        ) from exc
-            # Visit in canonical pre-sort order so duplicate indices are stable.
-            nested.sort(
-                key=lambda c: (
-                    c.get("purl") or "",
-                    c.get("group") or "",
-                    c.get("name") or "",
-                    c.get("version") or "",
-                    c.get("type") or "",
-                )
-            )
+            nested.sort(key=_syft_component_sort_key)
             for child in nested:
                 if isinstance(child, dict):
                     _visit(child)
 
+    _strip_volatile_syft_properties(bom)
+
     meta = bom.get("metadata")
     if isinstance(meta, dict):
         meta.pop("timestamp", None)
+        _strip_volatile_syft_properties(meta)
         if isinstance(meta.get("component"), dict):
+            _canonicalize_syft_purls_and_strip(meta["component"])
             _visit(meta["component"])
+        if not meta:
+            bom.pop("metadata", None)
 
     comps = bom.get("components")
     if isinstance(comps, list):
         for comp in comps:
-            if isinstance(comp, dict) and isinstance(comp.get("purl"), str):
-                try:
-                    comp["purl"] = canonicalize_purl(comp["purl"])
-                except PurlError as exc:
-                    raise GenerateError(
-                        f"Invalid purl in Syft CycloneDX output: {exc}"
-                    ) from exc
-        comps.sort(
-            key=lambda c: (
-                c.get("purl") or "",
-                c.get("group") or "",
-                c.get("name") or "",
-                c.get("version") or "",
-                c.get("type") or "",
-            )
-        )
+            if isinstance(comp, dict):
+                _canonicalize_syft_purls_and_strip(comp)
+        comps.sort(key=_syft_component_sort_key)
         for comp in comps:
             if isinstance(comp, dict):
                 _visit(comp)
@@ -1370,9 +1575,11 @@ def _rewrite_syft_component_refs(
 def normalize_syft_cyclonedx_json(raw_text: str) -> dict[str, Any]:
     """Normalize Syft CycloneDX 1.6 JSON output by stripping volatile fields.
 
-    Removes wall-clock ``metadata.timestamp``, volatile Syft timestamp properties,
-    and random/package-id ``bom-ref`` values (rewriting ``dependencies`` to match),
-    then validates and computes a deterministic UUIDv5 ``serialNumber``.
+    Validates structure against CycloneDX 1.6 before rewriting, strips
+    wall-clock ``metadata.timestamp``, volatile Syft timestamp properties across
+    root/metadata/components, and random/package-id ``bom-ref`` values (with
+    deterministic payload tie-breaking and dependency graph rewrite), then
+    computes a deterministic UUIDv5 ``serialNumber``.
     """
     _reject_lockfile_control_chars(raw_text, "Syft output")
     try:
@@ -1388,6 +1595,12 @@ def normalize_syft_cyclonedx_json(raw_text: str) -> dict[str, Any]:
             f"(got bomFormat={parsed.get('bomFormat')!r}, specVersion={parsed.get('specVersion')!r})"
         )
 
+    pre_errors = validate_bom(parsed)
+    if pre_errors:
+        raise GenerateError(
+            "Invalid Syft CycloneDX 1.6 input:\n" + "\n".join(pre_errors)
+        )
+
     parsed.pop("serialNumber", None)
     _rewrite_syft_component_refs(parsed)
 
@@ -1395,6 +1608,85 @@ def normalize_syft_cyclonedx_json(raw_text: str) -> dict[str, Any]:
         return normalize_bom(parsed)
     except (BomValidationError, PurlError) as exc:
         raise GenerateError(f"Normalized Syft SBOM failed validation: {exc}") from exc
+
+
+def _run_bounded_subprocess(
+    cmd: list[str],
+    *,
+    timeout: int,
+    max_stdout_bytes: int,
+    max_stderr_bytes: int,
+) -> tuple[int, bytes, bytes]:
+    """Execute ``cmd`` without a shell while bounding stdout and stderr memory."""
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        shell=False,
+    )
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
+    stdout_overflow = threading.Event()
+    stderr_truncated = threading.Event()
+
+    def _read_stdout() -> None:
+        assert proc.stdout is not None
+        total = 0
+        while True:
+            chunk = proc.stdout.read(_READ_CHUNK_SIZE)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_stdout_bytes:
+                stdout_overflow.set()
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                return
+            stdout_chunks.append(chunk)
+
+    def _read_stderr() -> None:
+        assert proc.stderr is not None
+        total = 0
+        while True:
+            chunk = proc.stderr.read(_READ_CHUNK_SIZE)
+            if not chunk:
+                break
+            if total < max_stderr_bytes:
+                keep = max_stderr_bytes - total
+                stderr_chunks.append(chunk[:keep])
+                total += min(len(chunk), keep)
+            if len(chunk) > 0 and total >= max_stderr_bytes:
+                stderr_truncated.set()
+
+    t_out = threading.Thread(target=_read_stdout, daemon=True)
+    t_err = threading.Thread(target=_read_stderr, daemon=True)
+    t_out.start()
+    t_err.start()
+
+    try:
+        returncode = proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        proc.wait(timeout=5)
+        raise GenerateError(f"Syft {SYFT_VERSION} timed out after {timeout}s") from exc
+    finally:
+        t_out.join(timeout=5)
+        t_err.join(timeout=5)
+        if proc.stdout is not None:
+            proc.stdout.close()
+        if proc.stderr is not None:
+            proc.stderr.close()
+
+    if stdout_overflow.is_set():
+        raise GenerateError(
+            f"Syft output exceeds maximum size limit ({max_stdout_bytes} bytes)"
+        )
+    return (returncode, b"".join(stdout_chunks), b"".join(stderr_chunks))
 
 
 def generate_bom_from_image(
@@ -1406,8 +1698,9 @@ def generate_bom_from_image(
 ) -> dict[str, Any]:
     """Generate a normalized CycloneDX 1.6 BOM from a container image via pinned Syft.
 
-    Requires Docker and executes ``anchore/syft:v1.57.0`` without a shell.
-    Fails closed (``GenerateError``, exit code 2) when Docker is unavailable.
+    Requires Docker and executes ``anchore/syft:v1.57.0`` without a shell with
+    bounded incremental stdout/stderr capture. Fails closed (``GenerateError``,
+    exit code 2) when Docker is unavailable.
     """
     validated_ref = validate_image_ref(image_ref)
     resolved_docker = docker_path if docker_path is not None else shutil.which("docker")
@@ -1428,32 +1721,47 @@ def generate_bom_from_image(
         "--",
         validated_ref,
     ]
-    exec_runner = runner if runner is not None else subprocess.run
-    try:
-        proc = exec_runner(
-            cmd,
-            capture_output=True,
-            check=False,
-            shell=False,
-            timeout=timeout,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise GenerateError(f"Failed to execute Syft via Docker: {exc}") from exc
+    if runner is not None:
+        try:
+            proc = runner(
+                cmd,
+                capture_output=True,
+                check=False,
+                shell=False,
+                timeout=timeout,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise GenerateError(f"Failed to execute Syft via Docker: {exc}") from exc
+        returncode = proc.returncode
+        stdout_bytes = proc.stdout
+        stderr_bytes = proc.stderr[:MAX_SYFT_STDERR_BYTES]
+    else:
+        try:
+            returncode, stdout_bytes, stderr_bytes = _run_bounded_subprocess(
+                cmd,
+                timeout=timeout,
+                max_stdout_bytes=MAX_SYFT_OUTPUT_BYTES,
+                max_stderr_bytes=MAX_SYFT_STDERR_BYTES,
+            )
+        except GenerateError:
+            raise
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise GenerateError(f"Failed to execute Syft via Docker: {exc}") from exc
 
-    if proc.returncode != 0:
-        stderr_text = proc.stderr.decode("utf-8", errors="replace").strip()
+    if returncode != 0:
+        stderr_text = stderr_bytes.decode("utf-8", errors="replace").strip()
         if len(stderr_text) > 512:
             stderr_text = stderr_text[:512] + "..."
         raise GenerateError(
-            f"Syft {SYFT_VERSION} exited with status {proc.returncode}: {stderr_text}"
+            f"Syft {SYFT_VERSION} exited with status {returncode}: {stderr_text}"
         )
 
-    if len(proc.stdout) > MAX_SYFT_OUTPUT_BYTES:
+    if len(stdout_bytes) > MAX_SYFT_OUTPUT_BYTES:
         raise GenerateError(
             f"Syft output exceeds maximum size limit ({MAX_SYFT_OUTPUT_BYTES} bytes)"
         )
     try:
-        raw_text = proc.stdout.decode("utf-8", errors="strict")
+        raw_text = stdout_bytes.decode("utf-8", errors="strict")
     except UnicodeDecodeError as exc:
         raise GenerateError(f"Invalid UTF-8 output from Syft: {exc}") from exc
 
